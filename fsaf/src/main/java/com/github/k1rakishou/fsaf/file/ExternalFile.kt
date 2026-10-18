@@ -35,9 +35,13 @@ class ExternalFile(
       // all operation on that document file will return null or false. But when using a uri with
       // '%2F' segment separator everything works! So here we have to manually append segments using
       // '%2F' separator so that it can be used further by other functions such as FileManager.fromUri()
+      //
+      // Names are encoded the same way DocumentsContract encodes document ids, otherwise names with
+      // '#', '?' or '%' would break the uri, and the result wouldn't match the provider's real
+      // document uri.
       segments.forEach { segment ->
         append(FSAFUtils.ENCODED_SEPARATOR)
-        append(segment.name)
+        append(Uri.encode(segment.name))
       }
     }
 

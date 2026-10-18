@@ -111,6 +111,9 @@ class TestEnvironment(val backend: Backend) {
 
   /** Takes away the write grant on the test tree, leaving read access (SAF backends only). */
   fun revokeWritePermission() {
+    // The grant alone isn't enforced on the providers (same uid), see FileBackedDocumentsProvider
+    backend.provider!!.setReadOnly(true)
+
     context.revokeUriPermission(treeUri(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
     context.grantUriPermission(
       context.packageName,
@@ -170,13 +173,18 @@ class TestEnvironment(val backend: Backend) {
     fun newFileManager(): FileManager {
       return FileManager(
         InstrumentationRegistry.getInstrumentation().targetContext,
-        pathBasedDocumentIdAuthorities = PATH_BASED_AUTHORITIES
+        pathBasedDocumentIdAuthorities = PATH_BASED_AUTHORITIES,
+        fatFileNameAuthorities = FAT_FILE_NAME_AUTHORITIES
       )
     }
 
     /** The real defaults plus the test provider that uses path-based ids */
     val PATH_BASED_AUTHORITIES =
       SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES + PathIdDocumentsProvider.AUTHORITY
+
+    /** The real defaults plus the test provider that replaces FAT-invalid characters like them */
+    val FAT_FILE_NAME_AUTHORITIES =
+      SAFHelper.FAT_FILE_NAME_AUTHORITIES + PathIdDocumentsProvider.AUTHORITY
 
     /** "a/b/c.txt" -> [Dir(a), Dir(b), File(c.txt)]. The last segment is a file iff it has a dot. */
     fun segments(path: String): List<Segment> {

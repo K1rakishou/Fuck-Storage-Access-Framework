@@ -29,7 +29,7 @@ What *does* need protecting is this library's own mutable state, and one real ra
 | [x] T4 | Medium | `RawFileManager.create()` | Same race for raw files: `!exists() && !mkdir()` returns `null` ("could not create") when another thread created the dir between the two calls. Fix: after a failed `mkdir`/`createNewFile`, re-check `isDirectory`/`isFile`. |
 | [x] T5 | Medium | `SnapshotFileManager` | *Fixed: every snapshot operation holds that snapshot's own lock.* The snapshot's `FastFileSearchTree` is mutated by `create`/`delete`/`deleteContent` with no synchronization. Needs a lock per snapshot instance, not a global one. |
 | [ ] T6 | Low | `CachingDocumentFile` | Every getter is `@Synchronized`. It's correct, but there's a lock per property read. Once P3 lands these become immutable snapshots and the locks can go. |
-| [ ] T7 | Low | `CreateLocks`, `ExternalFileManager.create()` | `CreateLocks` keys on the parent's URI *string*, but one directory can have several URI forms: the tree form `tree/X` and the tree+document form `tree/X/document/X`. Two threads creating the same child through handles with different forms get different keys and don't exclude each other. Path-ID providers are still covered by the rename detection (T3, layer 2); opaque-ID providers can end up with a `name (1)` duplicate. Fix: key on the parent's document ID (`SAFHelper.documentIdOf`) plus authority instead of the URI string. Test: concurrent `create()` of the same path, half of the threads using the tree-form base dir and half using its flattened (tree+document) form. |
+| [x] T7 | Low | `CreateLocks`, `ExternalFileManager.create()` | *Fixed: locks are keyed by authority + document ID. `T7_concurrentCreateOfSamePath_throughDifferentTreesOfSameDir_…` failed with a `b (1)` duplicate on opaque IDs before the fix.* `CreateLocks` keys on the parent's URI *string*, but one directory can have several URI forms: the tree form `tree/X` and the tree+document form `tree/X/document/X`. Two threads creating the same child through handles with different forms get different keys and don't exclude each other. Path-ID providers are still covered by the rename detection (T3, layer 2); opaque-ID providers can end up with a `name (1)` duplicate. Fix: key on the parent's document ID (`SAFHelper.documentIdOf`) plus authority instead of the URI string. In practice the forms that differ are the tree part: the same folder reached through two different trees (e.g. the user granted both a folder and its parent). |
 
 **Done (2026-10-18): the global lock is removed.** `FileManager` has no `@Synchronized` methods
 anymore. T3 is fixed in two layers:
@@ -57,7 +57,7 @@ a 2-second SAF listing doesn't block other calls on the same `FileManager`.
 | [x] B6 | Medium | `SnapshotFileManager.delete()` | Deleting a file that isn't in the snapshot (already deleted, never existed) returns `false`, and the `check(removeSegments(...))` can throw `IllegalStateException` depending on tree shape. The other managers return `true` ("already gone"). |
 | [x] B7 | Medium | `ExternalFileManager.getParcelFileDescriptor()` | `getParcelFileDescriptor()` opens `root.holder.uri()` and **ignores the file's segments**. For `baseDir.clone(FileSegment("a.txt"))` it opens the base directory, not `a.txt`. |
 | [x] B8 | Medium | `ExternalFileManager.withFileDescriptor()` | `withFileDescriptor()`: (a) the error message does `getFileRoot<DocumentFile>()`, but the holder is a `CachingDocumentFile`, so building the message throws `ClassCastException`; (b) `?.use { func(...) } ?: throw` also throws when `func` legitimately returns `null` (the return type is `T?`). |
-| [ ] B9 | Medium | `ExternalFile.getUri()` | `getUri()` appends raw segment names to the URI string without encoding. Names containing `#`, `?` or `%` produce a broken URI (`#` starts a fragment), which corrupts `getFullPath()`, `equals`/`hashCode` and snapshot keys. Spaces don't match the provider's `%20` form either. That is likely the real cause of the "SAF crashes on spaces" comment behind `FSAFUtils.BAD_SYMBOLS = " "`. Fix: `Uri.encode(name)`. |
+| [x] B9 | Medium | `ExternalFile.getUri()` | *Fixed: names are encoded with `Uri.encode`, the same way DocumentsContract encodes document IDs. For path-ID providers (tree not at a volume root) `base.clone(segments)` now has exactly the provider's real document URI, so it equals `create(base, segments)` (part of B21). `FileManager.splitDocumentId()`, which parses the full path back into a URI, no longer breaks on `#`.* `getUri()` appends raw segment names to the URI string without encoding. Names containing `#`, `?` or `%` produce a broken URI (`#` starts a fragment), which corrupts `getFullPath()`, `equals`/`hashCode` and snapshot keys. Spaces don't match the provider's `%20` form either. That is likely the real cause of the "SAF crashes on spaces" comment behind `FSAFUtils.BAD_SYMBOLS = " "`. Fix: `Uri.encode(name)`. |
 | [x] B10 | Medium | `SAFHelper.findFile()` | `findFile` matches names case-insensitively and takes the first hit. On case-sensitive storage (app-private dirs, some providers), `findFile("foo.txt")` can return `Foo.txt`, so reads and writes go to the wrong file. Fix: prefer an exact match and fall back to a case-insensitive one. |
 | [x] B11 | Medium | `SnapshotDocumentFile.canWrite()` | `canWrite()` checks `FLAG_GRANT_READ_URI_PERMISSION` instead of `FLAG_GRANT_WRITE_URI_PERMISSION`. |
 | [x] B12 | Medium | `SnapshotFileManager.getOutputStream()` | `getOutputStream()` checks `canRead()` instead of `canWrite()`. |
@@ -75,7 +75,8 @@ a 2-second SAF listing doesn't block other calls on the same `FileManager`.
 | [x] B24 | Medium | `FileManager.createSnapshot()`, `FileManager.insertAbstractFileIntoTree()` | The snapshot is built from `dir`'s root holder URI, ignoring its segments. `createSnapshot(baseDir.clone("sub"))` snapshots `baseDir` instead of `sub`. The snapshot root itself was also never inserted into the tree, so `snapshot.exists(root)` was `false` and `snapshot.deleteContent(root)` returned `true` without deleting anything (that's what kept B5's test failing after its first fix). |
 | [x] B25 | High | `ExternalFileManager.create()`, `RawFileManager.create()`, `FileManager.create()` | `create(baseDir, segments)` appends `segments` to `baseDir`'s **root** and ignores `baseDir`'s own segments. `create(base.clone("a"), [FileSegment("file.txt")])` creates `base/file.txt` instead of `base/a/file.txt`, on every backend (`FileOperationsTest.B25_*`). It only works by accident when `baseDir` is flattened, e.g. the result of a previous `create()`. |
 | [x] B26 | Medium | `BadPathSymbolResolutionStrategy` (removed) | *Removed for the next major version.* Replacing spaces with `_` wasn't needed: with no replacement, names with spaces (leading, trailing, double) work for every operation on every backend (`SpacesInNamesTest`), and the real ExternalStorageProvider looks them up and lists them fine (checked with adb, 2026-10-18). The original breakage was most likely B9 (raw names in URI strings used for lookups), which the lookup and snapshot rewrites no longer depend on. |
-| [ ] B27 | Medium (unverified) | `ExternalFileManager.create()`, `ExternalFileManager.createNew()` | ExternalStorageProvider probably replaces FAT-invalid characters (`" * : < > ? \ \|`, control characters) with `_` when creating a document. Then `create(dir, "a:b.txt")` succeeds but produces `a_b.txt`, and every later lookup of `a:b.txt` fails. Needs a check against the real provider (the test providers don't do this, and its create can't be called from adb). Possible fixes: return the provider's actual name from `create()`, or reject such names up front. |
+| [x] B27 | Medium | `ExternalFileManager.create()`, `ExternalFileManager.createNew()` | *Fixed: for providers in the new `fatFileNameAuthorities` parameter (default: ExternalStorageProvider), `create()`, snapshot `create()` and `copyDirectoryWithContent()` throw `InvalidFileNameException` (an `IllegalArgumentException`) for names with FAT-invalid characters. The check runs before anything is created, so a rejected path leaves nothing behind. Lookups are unchanged (they just don't find such names). The extension fix-up isn't handled: it depends on the MIME type, which FSAF already derives from the extension. The path-ID test provider now replaces characters like the real one; `InvalidFileNamesTest` failed in 4 places with the check disabled.* **Verified on the real ExternalStorageProvider (2026-10-18, emulator, API 37):** it replaces FAT-invalid characters with `_` when creating a document: `a:b.txt` → `a_b.txt`, `q?.txt` → `q_.txt`, `s*t.txt` → `s_t.txt`, `lt<gt>.txt` → `lt_gt_.txt`, and the same for `\|`, `"` and `\`. So `create(dir, "a:b.txt")` succeeds but produces `a_b.txt`: every later lookup of `a:b.txt` fails, and a second `create()` makes `a_b (1).txt`. It also fixes up extensions that don't match the MIME type: `trailing.dot.` created as `text/plain` became `trailing.dot..txt`. Spaces, `#`, `%`, `&` and `+` are kept as they are. Possible fixes: return the provider's actual name from `create()`, reject such names up front, or apply the same replacement before looking names up (only for providers known to do it). Checked with a throwaway instrumented test that calls the provider directly after `UiAutomation.adoptShellPermissionIdentity(MANAGE_DOCUMENTS)`. |
+| [ ] B28 | Low | `SAFHelper.childrenUri()` | A directory given as a plain document URI (`content://authority/document/X`, no tree part) is accepted by `fromUri()`, but listing it (and so `findFile()`, `create()` and lookups for opaque IDs) throws `IllegalArgumentException: Invalid URI`, because `childrenUri()` always builds a tree children URI. Plain document URIs for directories are rare (ACTION_OPEN_DOCUMENT returns files), so this is an edge case. Fix: use `DocumentsContract.buildChildDocumentsUri` when the URI has no tree part, or reject such directories in `fromUri()`. |
 
 ---
 
@@ -92,7 +93,7 @@ and much more on SD cards or when the provider is busy.
 | [x] P4 | High | `FileManager.copyDirectoryWithContent()` | `copyDirectoryWithContent` is O(N × depth × dirSize): it collects everything first (the TODO), then calls `create(destDir, fullRelativePath)` **from the root** for each file, which re-resolves every intermediate directory by listing it. It also calls `listFiles(sourceDir)` just to check emptiness, and `isFile(file)` twice per file. Fix: recursive copy that keeps the created destination dir handle and creates children directly in it (1 create plus 1 stream copy per file). |
 | [x] P5 | Medium | `ExternalFileManager.create()` | `create()` does a full directory listing per segment to check existence (P1). With path IDs, try `queryDocument` on the full target first (1 IPC when it already exists), then walk only the missing tail. |
 | [x] P6 | Medium | `ExternalFileManager.create()`, `DirectoryManager.isBaseDir(CachingDocumentFile)` | `isBaseDir(CachingDocumentFile)` calls `dir.isDirectory()` (an IPC on non-snapshot holders) on every segment of `create()`, just to decide which children-URI builder to use. That decision can be made from the URI shape (`tree/X` vs `tree/X/document/Y`) with no IPC and no base-dir map lookup. |
-| [ ] P7 | Medium | `SnapshotDocumentFile.canRead()` / `canWrite()` | `canRead()`/`canWrite()` call `checkCallingOrSelfUriPermission`, a binder call to system_server, every time, and `getInputStream`/`getOutputStream` call them before opening. Opening the stream already enforces permissions, so drop the pre-check (or cache the result). |
+| [x] P7 | Medium | `SnapshotDocumentFile.canRead()` / `canWrite()` | *Fixed: `getInputStream()`/`getOutputStream()` (plain and snapshot) open the stream directly and return null when opening throws `FileNotFoundException`, `SecurityException`, `IllegalArgumentException` or `UnsupportedOperationException`. For files without segments the type comes from the root, so there's no query either: reading and writing 200 listed files went from 800 to 400 provider calls and from 225–265 ms to 88–124 ms. `copyDirectoryWithContent()`'s private stream helpers were merged into `copyFileContents()`.* `canRead()`/`canWrite()` call `checkCallingOrSelfUriPermission`, a binder call to system_server, every time, and `getInputStream`/`getOutputStream` call them before opening. Opening the stream already enforces permissions, so drop the pre-check (or cache the result). |
 | [x] P8 | Low | `SAFHelper.listFilesFast()` | `listFilesFast` inserts each directory at index 0 of an `ArrayList`: O(n²) for directories with many subdirs. It also reverses their order. Use two lists and concatenate. |
 | [x] P9 | Low | `SAFHelper.buildChildrenUri()` | `buildChildrenUri` creates a `DocumentFile` just to read back `.uri`. Use `DocumentsContract.buildDocumentUriUsingTree` directly. |
 | [ ] P10 | Low | `FileManager.areTheSame()` | `areTheSame()` calls `getName()` (possibly an IPC) before the cheap path comparison. Compare paths first. |
@@ -146,9 +147,25 @@ always-fresh.
 - `FileManager` no longer serializes calls (no global lock). Calls from different threads run in
   parallel. Apps that relied on that for their own multi-step sequences (check, then act) need
   their own synchronization.
+- `create()` (plain and snapshot) and `copyDirectoryWithContent()` throw `InvalidFileNameException`
+  for names containing `" * : < > ? \ |` or control characters when the target is
+  ExternalStorageProvider (B27). The provider used to silently create them with `_` instead. The
+  list of such providers is the new `FileManager` parameter `fatFileNameAuthorities`.
+- `ExternalFile.getFullPath()`/`getUri()` of a file with segments encodes the names (`a b` →
+  `a%20b`, B9). Code that compared these strings with raw names, or took names out of them
+  (`getSegmentNames()`), gets the encoded form now, the same form resolved files always had.
+- `getInputStream()`/`getOutputStream()` of SAF files no longer check `canRead()`/`canWrite()`
+  first (P7). They still return null when the file is missing or not accessible, but a document
+  without write support is now refused by the provider instead of by FSAF.
 - Behaviour: `exists()`, length, last-modified and permissions of SAF files are always fresh
   (no stale cached values, B4). `copyDirectoryWithContent()` progress counts files and
   directories, and reaches total/total. `findFile()` prefers exact-case matches.
+
+## 3c. API TODOs for the next major version
+
+| ID | Where | TODO |
+|----|-------|------|
+| [ ] A1 | `BaseFileManager`, `FileManager` and all managers | **Return `Result<T>` instead of `null`/`false`.** Today a `null` from `create()`, `getInputStream()`, `fromUri()` etc. can mean "doesn't exist", "no permission", "provider refused" or "IPC failed", and the reason only goes to logcat. A `Result` carries the exception, so callers can tell these apart and show a useful message. Things to decide: (1) which calls change: likely anything that can fail for an outside reason (create, delete, streams, copy, fromUri, listFiles), while plain queries (`exists`, `isFile`, `getLength`) can stay as they are; (2) the failure types: probably a small exception hierarchy (not found, no permission, invalid name, provider error), with `InvalidFileNameException` (B27) becoming one of them instead of being thrown; (3) Java callers: `kotlin.Result` is an inline class, so functions returning it get mangled names and are awkward to call from Java. If Java support matters, use a custom sealed result type instead. Note: `java.io.File` itself returns `false`/`null` (`mkdir()`, `listFiles()`), it's `java.nio.file.Files` that reports failures with exceptions (`IOException`, `NoSuchFileException`, `AccessDeniedException`). |
 
 ## 4. Tests
 
@@ -169,7 +186,15 @@ ANDROID_SERIAL=<emulator serial> ./gradlew :fsaf:connectedDebugAndroidTest
 - The providers count IPC calls. `PerformanceTest` asserts call budgets (deterministic) and logs
   timings under the `FSAF_BENCH` logcat tag.
 - Like several real providers, the test providers don't truncate on plain `"w"`, and they create
-  `name (1).ext` when a name is already taken.
+  `name (1).ext` when a name is already taken. Like ExternalStorageProvider, the path-ID provider
+  also replaces FAT-invalid characters with `_` on create (B27).
+- The test app and the providers share a uid, so Android never enforces URI grants on them.
+  `TestEnvironment.revokeWritePermission()` therefore also switches the provider to read-only:
+  write opens throw a `SecurityException`, like they do for a real app whose grant was revoked.
+- Possible future addition: tests against the real ExternalStorageProvider. An instrumented test
+  can call it directly after `UiAutomation.adoptShellPermissionIdentity(MANAGE_DOCUMENTS)` (that's
+  how B27 was verified), with no picker UI. FSAF's own `canRead()`/`canWrite()` checks URI grants,
+  which shell permissions don't give, so those would need care.
 
 ### Which test reproduces which finding
 
@@ -180,6 +205,8 @@ After the snapshot rewrite (B23, T5; test providers moved to their own process):
 After the create/copy fixes (B19, B22, B25, P4): **148/148 passing**.
 After removing bad-symbol replacement (B26): **169/169 passing** (+ `SpacesInNamesTest`).
 After the threading fixes and removing the global lock (T1–T4): **173/173 passing**, 3 runs in a row.
+After B9, P7 and T7: **181/181 passing**, 3 runs in a row. New tests were checked to fail on the old code (B9, T7).
+After B27: **196/196 passing**, 3 runs in a row (+ `InvalidFileNamesTest`).
 Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |
@@ -202,9 +229,8 @@ Every remaining failure is one of the open findings below.
 | ~~P4~~ | fixed | |
 | ~~B25~~ | fixed | |
 
-B9 and B1 have tests (`B9_specialCharactersInNames_roundTrip`, `B1_listFiles_largeMixedDirectory_directoriesFirst`)
-that pass today. B9 only bites through `equals`/snapshot keys (B21/B23), and B1 doesn't crash in
-practice. They stay as regression guards. `ConcurrencyTest` guards T1–T5 now that the global lock is
+B1 has a test (`B1_listFiles_largeMixedDirectory_directoriesFirst`) that passes today, since it
+doesn't crash in practice. It stays as a regression guard. `ConcurrencyTest` guards T1–T5 now that the global lock is
 gone.
 
 ### Numbers (emulator, SAF path IDs)
@@ -218,6 +244,10 @@ gone.
 | `delete()` | 0.7 ms / 5 / 4 | 0.4 ms / 2 / 0 |
 | `fromUri` + `isDirectory` + `getName` | 0.4 ms / 4 / 0 | 0.6 ms / 1 / 0 |
 | copy 66 entries into SAF | 115 ms / 557 / 822 | 162 ms / 443 / 0 → after P4: **67 ms / 129 / 0** (66 creates + 60 opens + 3 checks) |
+
+After P7, `PerformanceTest.P7_openStreams_benchmark` (read + write 200 already listed files, both
+ID kinds): **800 → 400 provider calls, 225–265 ms → 88–124 ms**. The removed permission checks were
+binder calls to system_server, which the providers can't count, so they show up only in the time.
 
 Opaque-ID providers can't use the fast path: lookups there still list each directory on the path,
 so their numbers are unchanged apart from `delete()` (4 → 2 listings) and `fromUri` (4 → 1 query).

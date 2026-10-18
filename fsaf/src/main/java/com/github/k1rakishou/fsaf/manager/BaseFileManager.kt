@@ -16,6 +16,9 @@ interface BaseFileManager {
   /**
    * Creates a new file that consists of the root directory and segments (sub dirs or the file name)
    * Behaves similarly to Java's mkdirs() method but work not only with directories but files as well.
+   *
+   * @throws com.github.k1rakishou.fsaf.InvalidFileNameException for SAF files when the provider
+   * would create one of the names under a different name (see FileManager's fatFileNameAuthorities).
    * */
   fun create(baseDir: AbstractFile, segments: List<Segment>): AbstractFile?
 

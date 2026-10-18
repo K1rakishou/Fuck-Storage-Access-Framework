@@ -33,6 +33,11 @@ class ProviderControl(
     call(FileBackedDocumentsProvider.METHOD_SET_LISTING_DELAY, delayMs.toString())
   }
 
+  /** Write opens throw a SecurityException, see [FileBackedDocumentsProvider] */
+  fun setReadOnly(readOnly: Boolean) {
+    call(FileBackedDocumentsProvider.METHOD_SET_READ_ONLY, readOnly.toString())
+  }
+
   private fun call(method: String, arg: String? = null) = checkNotNull(context.contentResolver.call(authority, method, arg, null)) {
     "Provider $authority returned null for $method"
   }

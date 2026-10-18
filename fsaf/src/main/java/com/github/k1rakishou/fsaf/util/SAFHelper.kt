@@ -75,6 +75,28 @@ object SAFHelper {
   )
 
   /**
+   * Authorities of DocumentsProviders that replace characters invalid on FAT with '_' when creating
+   * a document, e.g. ExternalStorageProvider: "a:b.txt" becomes "a_b.txt". `create()` rejects such
+   * names for these providers, see [FileManager]'s fatFileNameAuthorities parameter.
+   * */
+  @JvmField
+  val FAT_FILE_NAME_AUTHORITIES: Set<String> = setOf(
+    "com.android.externalstorage.documents"
+  )
+
+  /**
+   * Characters of [name] that FAT doesn't allow (the same set as Android's
+   * FileUtils.isValidFatFilenameChar()).
+   * */
+  internal fun invalidFatFileNameChars(name: String): List<Char> {
+    return name.filter { ch -> ch.code < 0x20 || ch.code == 0x7F || ch in INVALID_FAT_CHARS }
+      .toList()
+      .distinct()
+  }
+
+  private const val INVALID_FAT_CHARS = "\"*/:<>?\\|"
+
+  /**
    * Finds a file that has multiple layers of sub directories
    * */
   fun findDeepFile(

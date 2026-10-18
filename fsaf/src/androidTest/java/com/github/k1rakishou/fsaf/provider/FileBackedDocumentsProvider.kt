@@ -41,9 +41,20 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   /** Called when tests wipe the root directory, so subclasses can drop cached id mappings. */
   protected open fun onReset() {}
 
+  /** The name a document requested as [displayName] is actually created with */
+  protected open fun nameForCreate(displayName: String): String = displayName
+
   /** Makes child listings slow, to test that a slow call doesn't block others */
   @Volatile
   private var listingDelayMs = 0L
+
+  /**
+   * The test app and the providers run as the same uid, so the system never enforces uri grants
+   * on them. When true, write opens throw a SecurityException, like they do for an app whose write
+   * grant was revoked.
+   * */
+  @Volatile
+  private var readOnly = false
 
   override fun onCreate(): Boolean = true
 
@@ -60,6 +71,10 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
       }
       METHOD_SET_LISTING_DELAY -> {
         listingDelayMs = arg?.toLong() ?: 0L
+        return Bundle()
+      }
+      METHOD_SET_READ_ONLY -> {
+        readOnly = arg.toBoolean()
         return Bundle()
       }
     }
@@ -118,6 +133,10 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   ): ParcelFileDescriptor {
     stats.openDocument.incrementAndGet()
 
+    if (readOnly && mode != "r") {
+      throw SecurityException("Write access to $documentId was revoked")
+    }
+
     // Several real providers don't truncate on plain "w" (only on "wt"), so writing shorter
     // content into an existing file leaves the old tail behind. Emulate that so FSAF has to ask
     // for truncation explicitly.
@@ -141,7 +160,7 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
     val isDir = mimeType == Document.MIME_TYPE_DIR
 
     synchronized(this) {
-      val file = uniqueFile(parent, displayName, isDir)
+      val file = uniqueFile(parent, nameForCreate(displayName), isDir)
       val created = if (isDir) file.mkdir() else file.createNewFile()
       if (!created) {
         throw IllegalStateException("Failed to create ${file.absolutePath}")
@@ -178,6 +197,7 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
 
   fun reset() {
     listingDelayMs = 0L
+    readOnly = false
     rootDir.deleteRecursively()
     rootDir.mkdirs()
     onReset()
@@ -279,6 +299,7 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
     const val METHOD_GET_STATS = "fsaf_test_get_stats"
     const val METHOD_RESET_STATS = "fsaf_test_reset_stats"
     const val METHOD_SET_LISTING_DELAY = "fsaf_test_set_listing_delay"
+    const val METHOD_SET_READ_ONLY = "fsaf_test_set_read_only"
 
     fun rootDirFor(filesDir: File, providerClass: Class<*>): File {
       return File(filesDir, "provider_${providerClass.simpleName}")

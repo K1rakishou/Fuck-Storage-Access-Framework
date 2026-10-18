@@ -1,9 +1,12 @@
 package com.github.k1rakishou.fsaf
 
+import android.provider.DocumentsContract
 import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments
 import com.github.k1rakishou.fsaf.file.AbstractFile
+import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.FileSegment
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,6 +58,36 @@ class ConcurrencyTest(private val backend: Backend) {
       assertTrue("create returned null in round $round", results.all { it != null })
 
       var dir = env.rootDir.resolve("round$round")
+      for (expected in listOf("a", "b", "file.txt")) {
+        assertEquals("round $round in $dir", listOf(expected), dir.list()!!.toList())
+        dir = File(dir, expected)
+      }
+    }
+  }
+
+  @Test
+  fun T7_concurrentCreateOfSamePath_throughDifferentTreesOfSameDir_createsExactlyOneOfEach() {
+    if (!backend.isSaf) {
+      return
+    }
+
+    // The same directory reached through two different trees (e.g. the user granted both a folder
+    // and its parent): same document, different uris
+    val sub = fm.create(env.baseDir, segments("sub"))!! as ExternalFile
+    val subDocId = DocumentsContract.getDocumentId(sub.getUri())
+    val throughParentTree = fm.fromUri(sub.getUri())!!
+    val throughOwnTree = fm.fromUri(DocumentsContract.buildTreeDocumentUri(backend.authority, subDocId))!!
+    assertNotEquals(throughParentTree.getFullPath(), throughOwnTree.getFullPath())
+
+    repeat(ROUNDS) { round ->
+      val results = runConcurrently(THREADS) { thread ->
+        val baseDir = if (thread % 2 == 0) throughParentTree else throughOwnTree
+        fm.create(baseDir, segments("round$round/a/b/file.txt"))
+      }
+
+      assertTrue("create returned null in round $round", results.all { it != null })
+
+      var dir = env.rootDir.resolve("sub/round$round")
       for (expected in listOf("a", "b", "file.txt")) {
         assertEquals("round $round in $dir", listOf(expected), dir.list()!!.toList())
         dir = File(dir, expected)

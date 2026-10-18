@@ -37,11 +37,13 @@ class SnapshotFileManager(
   directoryManager: DirectoryManager,
   private val snapshotRoot: CachingDocumentFile,
   includeSubDirs: Boolean,
-  pathBasedDocumentIdAuthorities: Set<String> = SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
+  pathBasedDocumentIdAuthorities: Set<String> = SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES,
+  fatFileNameAuthorities: Set<String> = SAFHelper.FAT_FILE_NAME_AUTHORITIES
 ) : ExternalFileManager(
   appContext,
   directoryManager,
-  pathBasedDocumentIdAuthorities
+  pathBasedDocumentIdAuthorities,
+  fatFileNameAuthorities
 ) {
   /** Keyed by names relative to [snapshotRoot] */
   private val fastFileSearchTree = FastFileSearchTree<CachingDocumentFile>()
@@ -191,13 +193,10 @@ class SnapshotFileManager(
       return null
     }
 
-    if (!cachedFile.canRead()) {
-      Log.e(TAG, "getInputStream() cannot read from cachedFile, uri = ${cachedFile.uri()}")
-      return null
+    // No permission check first, opening checks it anyway (see openStream)
+    return openStream("getInputStream()", cachedFile.uri()) {
+      appContext.contentResolver.openInputStream(cachedFile.uri())
     }
-
-    val contentResolver = appContext.contentResolver
-    return contentResolver.openInputStream(cachedFile.uri())
   }
 
   @Synchronized
@@ -213,14 +212,11 @@ class SnapshotFileManager(
       return null
     }
 
-    if (!cachedFile.canWrite()) {
-      Log.e(TAG, "getOutputStream() cannot write to cachedFile, uri = ${cachedFile.uri()}")
-      return null
+    // No permission check first, opening checks it anyway (see openStream)
+    return openStream("getOutputStream()", cachedFile.uri()) {
+      // "wt" because plain "w" (the default) doesn't truncate the file on some providers
+      appContext.contentResolver.openOutputStream(cachedFile.uri(), "wt")
     }
-
-    val contentResolver = appContext.contentResolver
-    // "wt" because plain "w" (the default) doesn't truncate the file on some providers
-    return contentResolver.openOutputStream(cachedFile.uri(), "wt")
   }
 
   @Synchronized

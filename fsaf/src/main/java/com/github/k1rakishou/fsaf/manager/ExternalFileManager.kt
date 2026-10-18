@@ -1,11 +1,13 @@
 package com.github.k1rakishou.fsaf.manager
 
 import android.content.Context
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
+import com.github.k1rakishou.fsaf.InvalidFileNameException
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
 import com.github.k1rakishou.fsaf.extensions.getMimeFromFilename
@@ -15,6 +17,7 @@ import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 import com.github.k1rakishou.fsaf.util.CreateLocks
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import java.io.FileDescriptor
+import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -31,7 +34,8 @@ open class ExternalFileManager(
   protected val appContext: Context,
   @Suppress("unused") private val directoryManager: DirectoryManager,
   protected val pathBasedDocumentIdAuthorities: Set<String> =
-    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
+    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES,
+  protected val fatFileNameAuthorities: Set<String> = SAFHelper.FAT_FILE_NAME_AUTHORITIES
 ) : BaseFileManager {
   private val mimeTypeMap = MimeTypeMap.getSingleton()
 
@@ -42,6 +46,9 @@ open class ExternalFileManager(
   /**
    * Creates [baseDir] (including its own segments) with [segments] appended to it, like mkdirs()
    * for both directories and files. Existing files/directories are reused.
+   *
+   * @throws InvalidFileNameException if the provider would change one of the names, see
+   * [InvalidFileNameException]. Nothing is created then.
    * */
   override fun create(baseDir: AbstractFile, segments: List<Segment>): ExternalFile? {
     val root = baseDir.getFileRoot<CachingDocumentFile>()
@@ -63,6 +70,9 @@ open class ExternalFileManager(
         "segments = ${segments.joinToString()}"
     }
 
+    // Before creating anything, so that a rejected path doesn't leave half of its directories behind
+    checkFileNames(baseDir, segments.map { segment -> segment.name })
+
     if (isPathBased(root.holder) && segments.size > 1) {
       // One query when the whole thing already exists (the common case)
       val existing = SAFHelper.findDeepFile(
@@ -83,8 +93,10 @@ open class ExternalFileManager(
       val innerFile = newFile ?: root.holder
 
       // Looking up and creating must be atomic, otherwise two threads may both see the segment
-      // as missing and both create it
-      val segmentFile = CreateLocks.withLock(innerFile.uri().toString(), segment.name) {
+      // as missing and both create it. Keyed by the document itself, not its uri: the same
+      // directory has different uris when reached through different trees.
+      val parentKey = innerFile.uri().authority + '/' + SAFHelper.documentIdOf(innerFile.uri())
+      val segmentFile = CreateLocks.withLock(parentKey, segment.name) {
         findChild(innerFile, segment.name) ?: createChild(innerFile, segment)
       }
 
@@ -134,6 +146,7 @@ open class ExternalFileManager(
    * */
   internal fun createNew(parentDir: AbstractFile, segment: Segment): ExternalFile? {
     check(parentDir.getFileSegments().isEmpty()) { "createNew() parentDir must not have segments" }
+    checkFileNames(parentDir, listOf(segment.name))
     val parent = parentDir.getFileRoot<CachingDocumentFile>().holder
 
     val mimeType = if (segment.isFileName) {
@@ -220,46 +233,22 @@ open class ExternalFileManager(
   }
 
   override fun getInputStream(file: AbstractFile): InputStream? {
-    val documentFile = resolve(file)
-    if (documentFile == null) {
-      Log.e(TAG, "getInputStream() file does not exist, path = ${file.getFullPath()}")
-      return null
-    }
+    val uri = fileUriForStream(file, "getInputStream()")
+      ?: return null
 
-    if (!documentFile.isFile()) {
-      Log.e(TAG, "getInputStream() documentFile is not a file, uri = ${documentFile.uri()}")
-      return null
+    return openStream("getInputStream()", uri) {
+      appContext.contentResolver.openInputStream(uri)
     }
-
-    if (!documentFile.canRead()) {
-      Log.e(TAG, "getInputStream() cannot read from documentFile, uri = ${documentFile.uri()}")
-      return null
-    }
-
-    val contentResolver = appContext.contentResolver
-    return contentResolver.openInputStream(documentFile.uri())
   }
 
   override fun getOutputStream(file: AbstractFile): OutputStream? {
-    val documentFile = resolve(file)
-    if (documentFile == null) {
-      Log.e(TAG, "getOutputStream() file does not exist, path = ${file.getFullPath()}")
-      return null
-    }
+    val uri = fileUriForStream(file, "getOutputStream()")
+      ?: return null
 
-    if (!documentFile.isFile()) {
-      Log.e(TAG, "getOutputStream() documentFile is not a file, uri = ${documentFile.uri()}")
-      return null
+    return openStream("getOutputStream()", uri) {
+      // "wt" because plain "w" (the default) doesn't truncate the file on some providers
+      appContext.contentResolver.openOutputStream(uri, "wt")
     }
-
-    if (!documentFile.canWrite()) {
-      Log.e(TAG, "getOutputStream() cannot write to documentFile, uri = ${documentFile.uri()}")
-      return null
-    }
-
-    val contentResolver = appContext.contentResolver
-    // "wt" because plain "w" (the default) doesn't truncate the file on some providers
-    return contentResolver.openOutputStream(documentFile.uri(), "wt")
   }
 
   override fun getName(file: AbstractFile): String? {
@@ -444,6 +433,90 @@ open class ExternalFileManager(
    * Looks the file up on the provider with fresh info (one query for path-based providers, one
    * directory listing per segment otherwise). Returns null if it does not exist.
    * */
+  /**
+   * Throws [InvalidFileNameException] if [dir]'s provider would change any of [names] when creating
+   * them (see [fatFileNameAuthorities]).
+   * */
+  internal fun checkFileNames(dir: AbstractFile, names: Collection<String>) {
+    val authority = dir.getFileRoot<CachingDocumentFile>().holder.uri().authority
+    if (authority !in fatFileNameAuthorities) {
+      return
+    }
+
+    for (name in names) {
+      val invalidChars = SAFHelper.invalidFatFileNameChars(name)
+      if (invalidChars.isNotEmpty()) {
+        val shown = invalidChars.joinToString { ch ->
+          if (ch.isISOControl()) "\\u%04x".format(ch.code) else "'$ch'"
+        }
+
+        throw InvalidFileNameException(
+          name,
+          "\"$name\" contains characters that $authority doesn't allow in file names ($shown)"
+        )
+      }
+    }
+  }
+
+  /**
+   * Uri of [file] if it's a file. Neither existence nor permissions are checked here: opening the
+   * stream checks both anyway, and checking them first would cost a query and a binder call to the
+   * system for every stream (see [openStream]).
+   * */
+  private fun fileUriForStream(file: AbstractFile, caller: String): Uri? {
+    val root = file.getFileRoot<CachingDocumentFile>()
+    val segments = file.getFileSegments()
+
+    val isFile: Boolean
+    val uri: Uri
+
+    if (segments.isEmpty()) {
+      // A document never changes its type, so the root knows whether it's a file (a FileRoot is one
+      // by definition, asking a just created document would cost a query)
+      isFile = root is Root.FileRoot || root.holder.isFile()
+      uri = root.holder.uri()
+    } else {
+      val documentFile = resolve(file)
+      if (documentFile == null) {
+        Log.e(TAG, "$caller file does not exist, path = ${file.getFullPath()}")
+        return null
+      }
+
+      isFile = documentFile.isFile()
+      uri = documentFile.uri()
+    }
+
+    if (!isFile) {
+      Log.e(TAG, "$caller not a file, uri = $uri")
+      return null
+    }
+
+    return uri
+  }
+
+  /**
+   * Opens a stream with [open], returns null when the document doesn't exist (anymore) or the app
+   * has no permission for it.
+   * */
+  protected fun <T> openStream(caller: String, uri: Uri, open: () -> T?): T? {
+    return try {
+      open()
+    } catch (error: FileNotFoundException) {
+      Log.e(TAG, "$caller document does not exist, uri = $uri, error = ${error.message}")
+      null
+    } catch (error: SecurityException) {
+      Log.e(TAG, "$caller no permission, uri = $uri, error = ${error.message}")
+      null
+    } catch (error: IllegalArgumentException) {
+      // Some providers (e.g. ExternalStorageProvider) report unknown documents this way
+      Log.e(TAG, "$caller invalid document, uri = $uri, error = ${error.message}")
+      null
+    } catch (error: UnsupportedOperationException) {
+      Log.e(TAG, "$caller not supported by the provider, uri = $uri, error = ${error.message}")
+      null
+    }
+  }
+
   private fun resolve(file: AbstractFile): SnapshotDocumentFile? {
     val holder = file.getFileRoot<CachingDocumentFile>().holder
     val segments = file.getFileSegments()

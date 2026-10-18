@@ -3,6 +3,7 @@ package com.github.k1rakishou.fsaf
 import android.net.Uri
 import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments
 import com.github.k1rakishou.fsaf.file.DirectorySegment
+import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.FileDescriptorMode
 import com.github.k1rakishou.fsaf.file.FileSegment
 import org.junit.Assert.assertEquals
@@ -217,7 +218,9 @@ class FileOperationsTest(private val backend: Backend) {
 
   @Test
   fun B9_specialCharactersInNames_roundTrip() {
-    val names = listOf("with space.txt", "hash#1.txt", "percent%41.txt", "question?.txt", "plus+amp&.txt")
+    val names = withoutFatInvalidOnPathIds(
+      listOf("with space.txt", "hash#1.txt", "percent%41.txt", "question?.txt", "plus+amp&.txt")
+    )
 
     for (name in names) {
       val file = env.fileManager.create(
@@ -240,6 +243,40 @@ class FileOperationsTest(private val backend: Backend) {
 
     assertEquals(names.toSet(), listedNames)
     assertEquals(names.toSet(), env.rootDir.resolve("dir #1").list()!!.toSet())
+  }
+
+  @Test
+  fun B9_unflattenedUri_ofSpecialCharacters_isValidAndMatchesProviderUri() {
+    if (!backend.isSaf) {
+      return
+    }
+
+    for (name in withoutFatInvalidOnPathIds(listOf("hash#1.txt", "question?.txt", "percent%41.txt", "with space.txt"))) {
+      val segments = listOf(DirectorySegment("dir #1"), FileSegment(name))
+      val created = fm.create(env.baseDir, segments)!! as ExternalFile
+      val unflattened = env.baseDir.clone(segments) as ExternalFile
+
+      // '#' and '?' must not turn into a fragment or a query
+      val uri = Uri.parse(unflattened.getFullPath())
+      assertNull("fragment of $uri", uri.fragment)
+      assertNull("query of $uri", uri.query)
+
+      if (backend == Backend.SafPathIds) {
+        // For path ids the segment form is the provider's real document uri, so they're equal
+        assertEquals(created.getUri(), unflattened.getUri())
+        assertEquals(created, unflattened)
+        assertEquals(name, env.fileManager.getName(env.fileManager.fromUri(uri)!!))
+      }
+    }
+  }
+
+  /** The path-id provider rejects FAT-invalid names like ExternalStorageProvider (B27) */
+  private fun withoutFatInvalidOnPathIds(names: List<String>): List<String> {
+    if (backend != Backend.SafPathIds) {
+      return names
+    }
+
+    return names.filterNot { name -> name.contains('?') }
   }
 
   @Test

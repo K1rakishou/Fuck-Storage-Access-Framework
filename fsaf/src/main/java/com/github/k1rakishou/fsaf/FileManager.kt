@@ -29,18 +29,25 @@ import java.util.concurrent.ConcurrentHashMap
  * deep inside a directory are looked up with a single query instead of listing every directory on
  * the way, which is dramatically faster for large directories. Only add a provider here if its
  * document ids really are "<parent id>/<name>", otherwise lookups will fail.
+ *
+ * [fatFileNameAuthorities] are the authorities of DocumentsProviders that replace characters
+ * invalid on FAT (`" * : < > ? \ |` and control characters) with '_' when creating a document (like
+ * ExternalStorageProvider). `create()` throws [InvalidFileNameException] for such names there,
+ * instead of creating a file with a different name.
  * */
 class FileManager(
   private val appContext: Context,
   private val directoryManager: DirectoryManager = DirectoryManager(appContext),
   private val pathBasedDocumentIdAuthorities: Set<String> =
-    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
+    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES,
+  private val fatFileNameAuthorities: Set<String> = SAFHelper.FAT_FILE_NAME_AUTHORITIES
 ) : BaseFileManager {
   private val managers = ConcurrentHashMap<FileManagerId, BaseFileManager>()
   private val externalFileManager: BaseFileManager = ExternalFileManager(
     appContext,
     directoryManager,
-    pathBasedDocumentIdAuthorities
+    pathBasedDocumentIdAuthorities,
+    fatFileNameAuthorities
   )
   private val rawFileManager: BaseFileManager = RawFileManager()
 
@@ -364,6 +371,9 @@ class FileManager(
     } catch (e: IOException) {
       Log.e(TAG, "IOException while copying one file into another", e)
       false
+    } catch (e: SecurityException) {
+      Log.e(TAG, "SecurityException while copying one file into another", e)
+      false
     }
   }
 
@@ -381,6 +391,9 @@ class FileManager(
    *
    * if [updateFunc] returns true that means that we need to cancel the copying. If [updateFunc] is
    * not provided then there is no way to cancel this method
+   *
+   * @throws InvalidFileNameException if the destination's provider wouldn't keep one of the names
+   * (see [fatFileNameAuthorities]). Checked before anything is copied.
    * */
   fun copyDirectoryWithContent(
     sourceDir: AbstractFile,
@@ -423,6 +436,10 @@ class FileManager(
       "copyDirectoryWithContent() Couldn't resolve ${destDir.getFullPath()}"
     }
 
+    // Names the destination's provider wouldn't keep are rejected before anything is copied
+    (managers[destRoot.getFileManagerId()] as? ExternalFileManager)
+      ?.checkFileNames(destRoot, entries.map { entry -> entry.relativePath.last() })
+
     // Destination directories by relative path. Directories created by this copy are known to be
     // empty, so their children can be created without checking whether they already exist.
     // Directories that already existed are listed once to find out what's already there.
@@ -460,7 +477,7 @@ class FileManager(
         if (!alreadyExists) {
           freshDirs += entry.relativePath
         }
-      } else if (!copyFileContentsDirect(entry.file, newFile)) {
+      } else if (!copyFileContents(entry.file, newFile)) {
         Log.e(TAG, "Couldn't copy ${entry.file.getFullPath()} into ${newFile.getFullPath()}")
         return false
       }
@@ -516,54 +533,6 @@ class FileManager(
       is RawFileManager -> manager.createNew(parentDir, segment)
       else -> create(parentDir, segment)
     }
-  }
-
-  /**
-   * Same as [copyFileContents] but opens streams on already resolved files directly, without the
-   * checks (any failure shows up as an exception which is turned into false).
-   * */
-  private fun copyFileContentsDirect(sourceFile: AbstractFile, destinationFile: AbstractFile): Boolean {
-    return try {
-      val inputStream = openResolvedInputStream(sourceFile)
-        ?: return false
-
-      inputStream.use {
-        val outputStream = openResolvedOutputStream(destinationFile)
-          ?: return false
-
-        outputStream.use { inputStream.copyInto(outputStream) }
-      }
-
-      true
-    } catch (error: IOException) {
-      Log.e(TAG, "IOException while copying one file into another", error)
-      false
-    } catch (error: SecurityException) {
-      Log.e(TAG, "SecurityException while copying one file into another", error)
-      false
-    }
-  }
-
-  private fun openResolvedInputStream(file: AbstractFile): InputStream? {
-    if (file is ExternalFile && file.getFileSegments().isEmpty()) {
-      return appContext.contentResolver.openInputStream(
-        file.getFileRoot<CachingDocumentFile>().holder.uri()
-      )
-    }
-
-    return getInputStream(file)
-  }
-
-  private fun openResolvedOutputStream(file: AbstractFile): OutputStream? {
-    if (file is ExternalFile && file.getFileSegments().isEmpty()) {
-      // "wt" because plain "w" (the default) doesn't truncate the file on some providers
-      return appContext.contentResolver.openOutputStream(
-        file.getFileRoot<CachingDocumentFile>().holder.uri(),
-        "wt"
-      )
-    }
-
-    return getOutputStream(file)
   }
 
   /**
@@ -809,7 +778,8 @@ class FileManager(
       directoryManager,
       snapshotRoot.getFileRoot<CachingDocumentFile>().holder,
       includeSubDirs,
-      pathBasedDocumentIdAuthorities
+      pathBasedDocumentIdAuthorities,
+      fatFileNameAuthorities
     )
   }
 

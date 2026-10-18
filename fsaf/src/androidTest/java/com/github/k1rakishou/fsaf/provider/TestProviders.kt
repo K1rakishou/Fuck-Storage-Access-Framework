@@ -17,6 +17,16 @@ class PathIdDocumentsProvider : FileBackedDocumentsProvider() {
     return ROOT_PREFIX + relative
   }
 
+  /**
+   * Like ExternalStorageProvider (FileUtils.buildValidFatFilename()): characters that are invalid
+   * on FAT are replaced with '_' (B27, verified on a real device)
+   * */
+  override fun nameForCreate(displayName: String): String {
+    return displayName.map { ch ->
+      if (ch.code < 0x20 || ch.code == 0x7F || ch in "\"*/:<>?\\|") '_' else ch
+    }.joinToString(separator = "")
+  }
+
   override fun fileFor(docId: String): File {
     if (!docId.startsWith(ROOT_PREFIX)) {
       throw FileNotFoundException("Bad document id $docId")

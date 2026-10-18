@@ -5,6 +5,9 @@ package com.github.k1rakishou.fsaf.util
  * the same path don't both decide it's missing and both create it (SAF providers then make a
  * "name (1)" duplicate instead of failing). Process-wide, so separate FileManager instances are
  * covered too. Striped: unrelated creations only contend on a hash collision.
+ *
+ * [parentKey] must identify the parent directory itself (e.g. authority + document id), not one
+ * of its uris.
  * */
 internal object CreateLocks {
   private const val STRIPES = 256

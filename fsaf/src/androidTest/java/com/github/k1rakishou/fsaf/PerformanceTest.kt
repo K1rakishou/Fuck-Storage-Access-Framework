@@ -164,6 +164,27 @@ class PerformanceTest(private val backend: Backend) {
     }
   }
 
+  @Test
+  fun P7_openStreams_benchmark() {
+    for (i in 0 until STREAM_FILES) {
+      env.createOnDisk("dir/file_$i.txt", "content")
+    }
+
+    // Already resolved files, so only the stream opening itself is measured
+    val files = fm.listFiles(env.baseDir.clone(segments("dir")))
+
+    val stats = measure("read + write $STREAM_FILES resolved files") {
+      for (file in files) {
+        env.read(file)
+        env.write(file, "new content")
+      }
+    }
+
+    // Just the openDocument calls: the type comes from the listing, existence and permissions are
+    // checked by opening (P7)
+    assertBudget(stats, maxTotal = 2 * STREAM_FILES)
+  }
+
   private fun measure(name: String, block: () -> Unit): FileBackedDocumentsProvider.Stats {
     env.resetStats()
 
@@ -200,6 +221,7 @@ class PerformanceTest(private val backend: Backend) {
     const val BENCH_TAG = "FSAF_BENCH"
     private const val LARGE_DIR_SIZE = 2000
     private const val COPY_FILES_PER_DIR = 20
+    private const val STREAM_FILES = 200
 
     @JvmStatic
     @Parameterized.Parameters(name = "{0}")

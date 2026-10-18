@@ -17,10 +17,7 @@ import java.io.File
  * */
 class VolumeRootTreeTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
-  private val fm = FileManager(
-    context,
-    pathBasedDocumentIdAuthorities = TestEnvironment.PATH_BASED_AUTHORITIES
-  )
+  private val fm = TestEnvironment.newFileManager()
   private val provider = ProviderControl.pathIds
   private val treeUri = DocumentsContract.buildTreeDocumentUri(
     PathIdDocumentsProvider.AUTHORITY,
