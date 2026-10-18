@@ -2,12 +2,12 @@ apply plugin: 'com.android.application'
 
 android {
     namespace = 'com.github.k1rakishou.fsaf_test_app'
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.github.k1rakishou.fsaf_test_app"
-        minSdk = 21
-        targetSdk = 36
+        minSdk = 23
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
 
@@ -28,11 +28,12 @@ android {
 
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
-    implementation 'androidx.appcompat:appcompat:1.7.1'
-    implementation 'androidx.core:core-ktx:1.17.0'
-    implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
+    implementation project(":fsaf")
+
+    implementation 'androidx.appcompat:appcompat:1.8.0'
+    implementation 'androidx.core:core-ktx:1.19.1'
+    implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
+    implementation 'androidx.documentfile:documentfile:1.1.0'
 
     testImplementation 'junit:junit:4.13.2'
-    implementation project(":fsaf")
-    implementation 'androidx.documentfile:documentfile:1.0.1'
 }

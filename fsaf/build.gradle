@@ -5,7 +5,7 @@ group='com.github.K1rakishou'
 
 android {
     namespace = 'com.github.k1rakishou.fsaf'
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 21
@@ -30,7 +30,8 @@ android {
 
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
-    implementation 'androidx.documentfile:documentfile:1.0.1'
+    implementation 'androidx.annotation:annotation:1.11.0'
+    implementation 'androidx.documentfile:documentfile:1.1.0'
 
     testImplementation 'junit:junit:4.13.2'
 }

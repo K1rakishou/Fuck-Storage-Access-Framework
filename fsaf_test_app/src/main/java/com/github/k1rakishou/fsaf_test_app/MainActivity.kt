@@ -1,18 +1,14 @@
 package com.github.k1rakishou.fsaf_test_app
 
-import android.Manifest.permission.WRITE_EXTERNAL_STORAGE
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment.DIRECTORY_DOWNLOADS
 import android.widget.Button
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
 import com.github.k1rakishou.fsaf.FileChooser
 import com.github.k1rakishou.fsaf.FileManager
 import com.github.k1rakishou.fsaf.callback.FSAFActivityCallbacks
@@ -95,11 +91,6 @@ class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
   }
 
   private fun runTests() {
-    if (!isStoragePermissionGranted()) {
-      println("Permissions were not granted")
-      return
-    }
-
     try {
       val baseSAFDir = fileManager.newBaseDirectoryFile<TestBaseDirectory>()
       if (baseSAFDir == null) {
@@ -162,35 +153,6 @@ class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
     super.onActivityResult(requestCode, resultCode, data)
 
     fileChooser.onActivityResult(requestCode, resultCode, data)
-  }
-
-  private fun isStoragePermissionGranted(): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      if (checkSelfPermission(WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
-        true
-      } else {
-
-        ActivityCompat.requestPermissions(
-          this,
-          arrayOf(WRITE_EXTERNAL_STORAGE),
-          1
-        )
-        false
-      }
-    } else {
-      true
-    }
-  }
-
-  override fun onRequestPermissionsResult(
-    requestCode: Int,
-    permissions: Array<String>,
-    grantResults: IntArray
-  ) {
-    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-    if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-      runTests()
-    }
   }
 
   private fun storeTreeUri(uri: Uri) {
