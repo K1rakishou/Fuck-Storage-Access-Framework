@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment.DIRECTORY_DOWNLOADS
+import android.widget.Button
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -18,7 +19,6 @@ import com.github.k1rakishou.fsaf.callback.FSAFActivityCallbacks
 import com.github.k1rakishou.fsaf.callback.directory.PermanentDirectoryChooserCallback
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import com.github.k1rakishou.fsaf_test_app.tests.TestSuite
-import kotlinx.android.synthetic.main.activity_main.*
 import java.io.File
 
 class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
@@ -29,6 +29,10 @@ class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
 
   private lateinit var sharedPreferences: SharedPreferences
 
+  private lateinit var open_document_tree_button: Button
+  private lateinit var forget_document_tree_button: Button
+  private lateinit var run_tests_button: Button
+
   private val testBaseDirectory = TestBaseDirectory({
     getTreeUri()
   }, {
@@ -38,6 +42,10 @@ class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_main)
+
+    open_document_tree_button = findViewById(R.id.open_document_tree_button)
+    forget_document_tree_button = findViewById(R.id.forget_document_tree_button)
+    run_tests_button = findViewById(R.id.run_tests_button)
 
     sharedPreferences = getSharedPreferences("test", MODE_PRIVATE)
 

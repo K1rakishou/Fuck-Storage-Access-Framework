@@ -146,7 +146,7 @@ object SAFHelper {
     val childrenUri = buildChildrenUri(isTreeUri, appContext, parentUri)
 
     val contentResolver = appContext.contentResolver
-    val filename = name.toLowerCase(Locale.ROOT)
+    val filename = name.lowercase()
 
     return contentResolver.query(
       childrenUri,
@@ -157,7 +157,7 @@ object SAFHelper {
     )?.use { cursor ->
       while (cursor.moveToNext()) {
         val displayName = cursor.getString(2)
-        if (displayName.toLowerCase(Locale.ROOT) != filename) {
+        if (displayName.lowercase() != filename) {
           continue
         }
 
@@ -224,7 +224,7 @@ object SAFHelper {
 
       val contentResolver = appContext.contentResolver
       val lowerCaseNameSet = batch
-        .map { name -> name.toLowerCase(Locale.ROOT) }
+        .map { name -> name.lowercase() }
         .toSet()
 
       resultList += contentResolver.query(
@@ -253,7 +253,7 @@ object SAFHelper {
 
     while (cursor.moveToNext()) {
       val displayName = cursor.getString(2)
-      if (displayName.toLowerCase(Locale.ROOT) !in lowerCaseNameSet) {
+      if (displayName.lowercase() !in lowerCaseNameSet) {
         continue
       }
 
