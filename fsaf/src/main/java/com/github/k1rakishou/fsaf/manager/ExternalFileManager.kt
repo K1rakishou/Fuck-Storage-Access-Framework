@@ -284,9 +284,9 @@ open class ExternalFileManager(
     val root = dir.getFileRoot<CachingDocumentFile>()
     val segments = dir.getFileSegments()
 
-    check(root !is Root.FileRoot) { "findFile() Cannot use FileRoot as directory" }
-    if (segments.isNotEmpty()) {
-      check(!segments.last().isFileName) { "findFile() Cannot do search when last segment is file" }
+    if (dir.isFileHandle()) {
+      // Like java.io.File: a file has no children
+      return null
     }
 
     val documentFile = findDeep(root.holder, segments + DirectorySegment(fileName))
@@ -299,7 +299,10 @@ open class ExternalFileManager(
 
   override fun listFiles(dir: AbstractFile): List<ExternalFile> {
     val root = dir.getFileRoot<CachingDocumentFile>()
-    check(root !is Root.FileRoot) { "listFiles() Cannot use listFiles with FileRoot" }
+    if (dir.isFileHandle()) {
+      // Like java.io.File: a file has no children
+      return emptyList()
+    }
 
     val dirUri = if (dir.getFileSegments().isEmpty()) {
       // Listing a directory that doesn't exist just returns nothing, no need to check first
@@ -310,12 +313,7 @@ open class ExternalFileManager(
     }
 
     return SAFHelper.listFilesFast(appContext, dirUri, false)
-      .map { snapshotFile ->
-        return@map ExternalFile(
-          appContext,
-          Root.DirRoot(snapshotFile)
-        )
-      }
+      .map { snapshotFile -> toExternalFile(snapshotFile) }
   }
 
   override fun lastModified(file: AbstractFile): Long {

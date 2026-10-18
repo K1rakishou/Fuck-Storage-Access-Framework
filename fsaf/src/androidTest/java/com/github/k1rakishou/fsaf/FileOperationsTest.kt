@@ -6,11 +6,13 @@ import com.github.k1rakishou.fsaf.file.DirectorySegment
 import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.FileDescriptorMode
 import com.github.k1rakishou.fsaf.file.FileSegment
+import com.github.k1rakishou.fsaf.manager.BaseFileManager
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -301,6 +303,41 @@ class FileOperationsTest(private val backend: Backend) {
     assertEquals("sub", found.first())
     assertEquals(setOf("a.txt", "B.txt"), found.drop(1).toSet())
     assertEquals(3, found.size)
+  }
+
+  @Test
+  fun B20_listedFile_isAFile() {
+    env.createOnDisk("dir/sub/x.txt")
+    env.createOnDisk("dir/file.txt", "content")
+    val dir = env.baseDir.clone(segments("dir"))
+
+    val managers = mutableListOf<BaseFileManager>(fm)
+    if (backend.isSaf) {
+      managers += fm.createSnapshot(env.baseDir, includeSubDirs = true)
+    }
+
+    for (manager in managers) {
+      val listed = manager.listFiles(dir)
+      val file = listed.single { manager.getName(it) == "file.txt" }
+      val sub = listed.single { manager.getName(it) == "sub" }
+
+      // Nothing can be appended to a file, and like java.io.File a file has no children
+      assertThrows(IllegalStateException::class.java) { file.clone(FileSegment("x.txt")) }
+      assertTrue(manager.listFiles(file).isEmpty())
+      assertNull(manager.findFile(file, "x.txt"))
+      assertTrue(manager.isFile(file))
+
+      // Listed directories still take segments
+      assertTrue(manager.exists(sub.clone(FileSegment("x.txt"))))
+    }
+
+    assertEquals("content", env.read(fm.listFiles(dir).single { fm.getName(it) == "file.txt" }))
+
+    // Files from create() behave the same (listFiles/findFile used to throw for them)
+    val created = fm.create(env.baseDir, segments("dir/new.txt"))!!
+    assertThrows(IllegalStateException::class.java) { created.clone(FileSegment("x.txt")) }
+    assertTrue(fm.listFiles(created).isEmpty())
+    assertNull(fm.findFile(created, "x.txt"))
   }
 
   @Test

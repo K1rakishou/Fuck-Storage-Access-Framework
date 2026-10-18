@@ -77,6 +77,7 @@ abstract class AbstractFile(
       }
 
       check(!isFilenameAppended()) { "Cannot append anything after file name has been appended" }
+      check(root !is Root.FileRoot<*>) { "Cannot append anything to a file (${root.name()})" }
     }
 
     return cloneInternal(newSegments)
@@ -97,6 +98,9 @@ abstract class AbstractFile(
 
   private fun isFilenameAppended(): Boolean =
     segments.lastOrNull()?.isFileName ?: false
+
+  /** True if this points at a file (a file root, or a file name as the last segment) */
+  internal fun isFileHandle(): Boolean = root is Root.FileRoot<*> || isFilenameAppended()
 
   override fun equals(other: Any?): Boolean {
     if (other == null) {

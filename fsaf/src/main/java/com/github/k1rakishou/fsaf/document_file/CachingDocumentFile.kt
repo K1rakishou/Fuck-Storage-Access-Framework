@@ -4,115 +4,47 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 
+/**
+ * A [DocumentFile] that remembers each value after reading it once. Thread-safe without locks:
+ * values are only ever filled in, so two threads reading a value for the first time at the same
+ * moment just both ask the provider and get the same answer.
+ * */
 open class CachingDocumentFile(
   protected val appContext: Context,
   val delegate: DocumentFile
 ) {
-  private var cachedExists: Boolean? = null
-  private var cachedIsFile: Boolean? = null
-  private var cachedIsDirectory: Boolean? = null
-  private var cachedIsVirtual: Boolean? = null
-  private var cachedCanRead: Boolean? = null
-  private var cachedCanWrite: Boolean? = null
-  private var cachedName: String? = null
-  private var cachedLen: Long? = null
-  private var cachedLastModified: Long? = null
+  @Volatile private var cachedExists: Boolean? = null
+  @Volatile private var cachedIsFile: Boolean? = null
+  @Volatile private var cachedIsDirectory: Boolean? = null
+  @Volatile private var cachedIsVirtual: Boolean? = null
+  @Volatile private var cachedCanRead: Boolean? = null
+  @Volatile private var cachedCanWrite: Boolean? = null
+  @Volatile private var cachedName: String? = null
+  @Volatile private var cachedLen: Long? = null
+  @Volatile private var cachedLastModified: Long? = null
 
-  @Synchronized
-  open fun exists(): Boolean {
-    if (cachedExists != null) {
-      return cachedExists!!
-    }
+  open fun exists(): Boolean = cachedExists ?: delegate.exists().also { cachedExists = it }
 
-    cachedExists = delegate.exists()
-    return cachedExists!!
-  }
+  open fun isFile(): Boolean = cachedIsFile ?: delegate.isFile.also { cachedIsFile = it }
 
-  @Synchronized
-  open fun isFile(): Boolean {
-    if (cachedIsFile != null) {
-      return cachedIsFile!!
-    }
+  open fun isDirectory(): Boolean = cachedIsDirectory ?: delegate.isDirectory.also { cachedIsDirectory = it }
 
-    cachedIsFile = delegate.isFile
-    return cachedIsFile!!
-  }
+  open fun isVirtual(): Boolean = cachedIsVirtual ?: delegate.isVirtual.also { cachedIsVirtual = it }
 
-  @Synchronized
-  open fun isDirectory(): Boolean {
-    if (cachedIsDirectory != null) {
-      return cachedIsDirectory!!
-    }
+  open fun canRead(): Boolean = cachedCanRead ?: delegate.canRead().also { cachedCanRead = it }
 
-    cachedIsDirectory = delegate.isDirectory
-    return cachedIsDirectory!!
-  }
+  open fun canWrite(): Boolean = cachedCanWrite ?: delegate.canWrite().also { cachedCanWrite = it }
 
-  @Synchronized
-  open fun isVirtual(): Boolean {
-    if (cachedIsVirtual != null) {
-      return cachedIsVirtual!!
-    }
+  open fun name(): String? = cachedName ?: delegate.name.also { cachedName = it }
 
-    cachedIsVirtual = delegate.isVirtual
-    return cachedIsVirtual!!
-  }
+  open fun length(): Long = cachedLen ?: delegate.length().also { cachedLen = it }
 
-  @Synchronized
-  open fun canRead(): Boolean {
-    if (cachedCanRead != null) {
-      return cachedCanRead!!
-    }
-
-    cachedCanRead = delegate.canRead()
-    return cachedCanRead!!
-  }
-
-  @Synchronized
-  open fun canWrite(): Boolean {
-    if (cachedCanWrite != null) {
-      return cachedCanWrite!!
-    }
-
-    cachedCanWrite = delegate.canWrite()
-    return cachedCanWrite!!
-  }
-
-  @Synchronized
-  open fun name(): String? {
-    if (cachedName != null) {
-      return cachedName!!
-    }
-
-    cachedName = delegate.name
-    return cachedName
-  }
-
-  @Synchronized
-  open fun length(): Long {
-    if (cachedLen != null) {
-      return cachedLen!!
-    }
-
-    cachedLen = delegate.length()
-    return cachedLen!!
-  }
-
-  @Synchronized
-  open fun lastModified(): Long {
-    if (cachedLastModified != null) {
-      return cachedLastModified!!
-    }
-
-    cachedLastModified = delegate.lastModified()
-    return cachedLastModified!!
-  }
+  open fun lastModified(): Long = cachedLastModified ?: delegate.lastModified().also { cachedLastModified = it }
 
   open fun uri(): Uri {
     return delegate.uri
   }
 
-  @Synchronized
   fun delete(): Boolean {
     val deleted = delegate.delete()
     if (deleted) {

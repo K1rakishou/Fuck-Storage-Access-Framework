@@ -248,12 +248,7 @@ class SnapshotFileManager(
     val key = keyOf(dir)
       ?: return emptyList()
 
-    return children(key).map { (_, cachedFile) ->
-      ExternalFile(
-        appContext,
-        Root.DirRoot(cachedFile)
-      )
-    }
+    return children(key).map { (_, cachedFile) -> toExternalFile(cachedFile) }
   }
 
   @Synchronized

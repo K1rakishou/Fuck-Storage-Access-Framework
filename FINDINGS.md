@@ -28,7 +28,7 @@ What *does* need protecting is this library's own mutable state, and one real ra
 | [x] T3 | High | `ExternalFileManager.create()` | **Check-then-create race:** `create()` looks for each segment, then calls `DocumentsContract.createDocument` if it's missing. When two threads create the same path, both see "missing" and both create it. ExternalStorageProvider then makes `dir (1)` / `file (1).txt` instead of failing, so files end up split across duplicate dirs. **This is the most likely bug the global lock was hiding.** Fix: per-path lock striping in `create()`, plus a check after creation that the returned display name is the one requested (if not, delete it and use the existing entry). |
 | [x] T4 | Medium | `RawFileManager.create()` | Same race for raw files: `!exists() && !mkdir()` returns `null` ("could not create") when another thread created the dir between the two calls. Fix: after a failed `mkdir`/`createNewFile`, re-check `isDirectory`/`isFile`. |
 | [x] T5 | Medium | `SnapshotFileManager` | *Fixed: every snapshot operation holds that snapshot's own lock.* The snapshot's `FastFileSearchTree` is mutated by `create`/`delete`/`deleteContent` with no synchronization. Needs a lock per snapshot instance, not a global one. |
-| [ ] T6 | Low | `CachingDocumentFile` | Every getter is `@Synchronized`. It's correct, but there's a lock per property read. Once P3 lands these become immutable snapshots and the locks can go. |
+| [x] T6 | Low | `CachingDocumentFile` | *Fixed: no locks; the cached values are `@Volatile` and only ever filled in, so a race just asks the provider twice for the same value. `delete()` isn't synchronized anymore either. Covered by `ConcurrencyTest` (snapshot operations keep their per-snapshot lock).* Every getter is `@Synchronized`. It's correct, but there's a lock per property read. Once P3 lands these become immutable snapshots and the locks can go. |
 | [x] T7 | Low | `CreateLocks`, `ExternalFileManager.create()` | *Fixed: locks are keyed by authority + document ID. `T7_concurrentCreateOfSamePath_throughDifferentTreesOfSameDir_…` failed with a `b (1)` duplicate on opaque IDs before the fix.* `CreateLocks` keys on the parent's URI *string*, but one directory can have several URI forms: the tree form `tree/X` and the tree+document form `tree/X/document/X`. Two threads creating the same child through handles with different forms get different keys and don't exclude each other. Path-ID providers are still covered by the rename detection (T3, layer 2); opaque-ID providers can end up with a `name (1)` duplicate. Fix: key on the parent's document ID (`SAFHelper.documentIdOf`) plus authority instead of the URI string. In practice the forms that differ are the tree part: the same folder reached through two different trees (e.g. the user granted both a folder and its parent). |
 
 **Done (2026-10-18): the global lock is removed.** `FileManager` has no `@Synchronized` methods
@@ -68,7 +68,7 @@ a 2-second SAF listing doesn't block other calls on the same `FileManager`.
 | [x] B17 | Low | `FileManager.copyDirectoryWithContent()` | The `copyDirectoryWithContent` progress callback gets a 0-based index, so it never reports `total/total`. |
 | [x] B18 | Low | `FileManager.copyDirectoryWithContent()` | The "Destination directory does not exist" log prints `sourceDir`'s path. |
 | [x] B19 | Low | `ExternalFileManager.create()`, `RawFileManager.create()` | `create(file)` on a file obtained from `fromUri()`/`fromRawFile()` (`FileRoot`, no segments) hits `check(root !is FileRoot)` and throws, even though "create an existing file" should just return it. The check should run after the empty-segments shortcut. |
-| [ ] B20 | Low | `ExternalFileManager.listFiles()`, `RawFileManager.listFiles()` | `listFiles()` wraps files in `Root.DirRoot`, so you can `clone()` a listed *file* and append segments to it without error. |
+| [x] B20 | Low | `ExternalFileManager.listFiles()`, `RawFileManager.listFiles()` | *Fixed: `listFiles()` (plain, raw and snapshot) wraps files in `Root.FileRoot`, and `clone()` with segments now throws `IllegalStateException` for a file root (it only checked file-name segments before, so this alone wouldn't have helped). `listFiles()`/`findFile()` of a file return empty/null, like `java.io.File.listFiles()`, for every file (before: empty for listed files, `IllegalStateException` for files from `create()`/`fromRawFile()`). `B20_listedFile_isAFile`.* `listFiles()` wraps files in `Root.DirRoot`, so you can `clone()` a listed *file* and append segments to it without error. |
 | [ ] B21 | Low | `AbstractFile.equals()` / `hashCode()`, `ExternalFile.getFullPath()` | For SAF files, equality compares URI strings, and the same file has different strings depending on how it was reached: `baseDir.clone(segments)` gives `<root doc uri>%2Fa%2Fb.txt`, while `create()`/`findFile()` give the provider's real document URI (`root%3Aa%2Fb.txt`, or `doc42` for opaque-ID providers). So `create(base, segs) != base.clone(segs)` and they can't be used as the same map key. Fix: flatten (resolve to the real document URI) before comparing, or document that equality is representation-based. |
 | [x] B22 | High | `FileManager.copyDirectoryWithContent()` | Works out each file's relative path by stripping `sourceDir.getFullPath()` off the file's URI string. Listed files carry the provider's real document URIs, so this only works when `sourceDir` happens to have the same string form (see B21). With an unflattened SAF `sourceDir` (`base.clone("src")`), or any opaque-ID provider, nothing gets stripped and the whole URI is recreated as nested junk dirs under the destination, **while the method returns `true`**. Fixing P4 (recursive copy) removes the string logic entirely. |
 | [x] B23 | High | `SnapshotFileManager`, `FileManager.createSnapshot()` | *Fixed: the snapshot is now keyed by names relative to its root, and files returned by the snapshot are resolved through a URI→key map.* Snapshot tree keys are URI strings split into segments, and lookups use `file.getFullPath()`. That only matches when the segment form equals the real document URI form: never for opaque-ID providers (Downloads, cloud), and not for path-ID providers when the tree is a **volume root** (`primary:` + `%2Fa` ≠ `primary:a`). In those cases `exists()`/`findFile()` on a snapshot always return false/null. Fix: key the tree by names relative to the snapshot root. |
@@ -165,6 +165,9 @@ always-fresh.
   ExternalStorageProvider documents on a storage volume (B29). Raw files in internal storage are
   never the same as, or inside, a SAF document. `isChildOfDirectory()` now works for opaque-ID
   providers (it may list directories when the provider doesn't support `findDocumentPath`).
+- Files returned by `listFiles()` are file handles now (B20): `clone(segments)` on them throws
+  `IllegalStateException`, as it already did for file-name segments. `listFiles()`/`findFile()`
+  of any file return an empty list/null instead of throwing.
 - Behaviour: `exists()`, length, last-modified and permissions of SAF files are always fresh
   (no stale cached values, B4). `copyDirectoryWithContent()` progress counts files and
   directories, and reaches total/total. `findFile()` prefers exact-case matches.
@@ -217,6 +220,7 @@ After B9, P7 and T7: **181/181 passing**, 3 runs in a row. New tests were checke
 After B27: **196/196 passing**, 3 runs in a row (+ `InvalidFileNamesTest`).
 After B1, B14, B28, P10 and P11: **211/211 passing**, 3 runs in a row (+ `PlainDocumentUriTest`, `BaseDirectoryTest`). New tests were checked to fail on the old code.
 After B29: **212/212 passing**, 3 runs in a row (+ `PathComparisonTest`, which had 5 wrong answers on the old code).
+After T6 and B20: **215/215 passing**, 3 runs in a row.
 Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |
@@ -267,6 +271,6 @@ file in one query, and a missing file throws `IllegalArgumentException`, which
 `SAFHelper.queryDocument()` treats as "doesn't exist".
 
 B15, B16 and B18 (fixed)
-have no tests: B15/B16 need an Activity, and B18 is a log message. B20 and B21 still need
+have no tests: B15/B16 need an Activity, and B18 is a log message. B21 still needs
 tests, best added alongside each fix. Tests added with fixes (B11, B12, B24,
 `snapshot_rootExists`) were checked to fail on the old code.

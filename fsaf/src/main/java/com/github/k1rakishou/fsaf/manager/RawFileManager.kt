@@ -211,10 +211,10 @@ class RawFileManager : BaseFileManager {
   override fun findFile(dir: AbstractFile, fileName: String): RawFile? {
     val root = dir.getFileRoot<File>()
     val segments = dir.getFileSegments()
-    check(root !is Root.FileRoot) { "findFile() Cannot use FileRoot as directory" }
 
-    if (segments.isNotEmpty()) {
-      check(!segments.last().isFileName) { "findFile() Cannot do search when last segment is file" }
+    if (dir.isFileHandle()) {
+      // Like java.io.File: a file has no children
+      return null
     }
 
     var copy = File(root.holder.absolutePath)
@@ -245,15 +245,18 @@ class RawFileManager : BaseFileManager {
   }
 
   override fun listFiles(dir: AbstractFile): List<RawFile> {
-    val root = dir.getFileRoot<File>()
-    check(root !is Root.FileRoot) { "listFiles() Cannot use listFiles with FileRoot" }
+    if (dir.isFileHandle()) {
+      // Like java.io.File: a file has no children
+      return emptyList()
+    }
 
     val files = toFile(dir.clone()).listFiles()
       ?: return emptyList()
 
     // Directories first. Partitioned rather than sorted: one isDirectory (a syscall) per file.
     val (directories, regularFiles) = files.partition { file -> file.isDirectory }
-    return (directories + regularFiles).map { file -> RawFile(Root.DirRoot(file)) }
+    return directories.map { file -> RawFile(Root.DirRoot(file)) } +
+      regularFiles.map { file -> RawFile(Root.FileRoot(file, file.name)) }
   }
 
   override fun getParcelFileDescriptor(
