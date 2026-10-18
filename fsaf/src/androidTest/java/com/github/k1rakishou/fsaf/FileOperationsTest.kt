@@ -50,6 +50,18 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
+  fun B25_create_withBaseDirThatHasSegments_createsInsideIt() {
+    env.mkdirsOnDisk("a")
+    val dirWithSegments = env.baseDir.clone(DirectorySegment("a"))
+
+    val file = fm.create(dirWithSegments, listOf(FileSegment("file.txt")))
+    assertNotNull(file)
+
+    assertTrue("file must be created inside a/", env.rootDir.resolve("a/file.txt").exists())
+    assertFalse(env.rootDir.resolve("file.txt").exists())
+  }
+
+  @Test
   fun createIsIdempotent() {
     val first = fm.create(env.baseDir, segments("a/b/file.txt"))!!
     val second = fm.create(env.baseDir, segments("a/b/file.txt"))!!

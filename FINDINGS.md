@@ -27,7 +27,7 @@ What *does* need protecting is this library's own mutable state, and one real ra
 | [ ] T2 | Medium | `DirectoryManager.baseDirList`, `DirectoryManager.registerBaseDir()` | `baseDirList` is a plain `HashMap` that `isBaseDir()` reads on almost every SAF operation. Needs a `ConcurrentHashMap`, and `registerBaseDir` should be atomic (check-conflicts plus put). |
 | [ ] T3 | High | `ExternalFileManager.create()` | **Check-then-create race:** `create()` looks for each segment, then calls `DocumentsContract.createDocument` if it's missing. When two threads create the same path, both see "missing" and both create it. ExternalStorageProvider then makes `dir (1)` / `file (1).txt` instead of failing, so files end up split across duplicate dirs. **This is the most likely bug the global lock was hiding.** Fix: per-path lock striping in `create()`, plus a check after creation that the returned display name is the one requested (if not, delete it and use the existing entry). |
 | [ ] T4 | Medium | `RawFileManager.create()` | Same race for raw files: `!exists() && !mkdir()` returns `null` ("could not create") when another thread created the dir between the two calls. Fix: after a failed `mkdir`/`createNewFile`, re-check `isDirectory`/`isFile`. |
-| [ ] T5 | Medium | `SnapshotFileManager` | The snapshot's `FastFileSearchTree` is mutated by `create`/`delete`/`deleteContent` with no synchronization. Needs a lock per snapshot instance, not a global one. |
+| [x] T5 | Medium | `SnapshotFileManager` | *Fixed: every snapshot operation holds that snapshot's own lock.* The snapshot's `FastFileSearchTree` is mutated by `create`/`delete`/`deleteContent` with no synchronization. Needs a lock per snapshot instance, not a global one. |
 | [ ] T6 | Low | `CachingDocumentFile` | Every getter is `@Synchronized`. It's correct, but there's a lock per property read. Once P3 lands these become immutable snapshots and the locks can go. |
 
 Plan: remove `@Synchronized` from `FileManager` after T1–T5 are fixed, not before.
@@ -42,7 +42,7 @@ Plan: remove `@Synchronized` from `FileManager` after T1–T5 are fixed, not bef
 | [x] B2 | High | `RawFileManager.withFileDescriptor()` | **`withFileDescriptor` write modes are swapped:** `Write` opens with `append=false` (truncates), and `WriteTruncate` opens with `append=true` (appends and never truncates). That's the opposite of what the enum docs promise. |
 | [x] B3 | High | `ExternalFileManager.getOutputStream()`, `SnapshotFileManager.getOutputStream()` | `openOutputStream(uri)` uses the default mode `"w"`, which some providers don't truncate (a known Android 10+ problem). Overwriting a file with shorter content leaves the old tail behind, corrupting the file. Fix: open with `"wt"`. |
 | [x] B4 | High | `SnapshotDocumentFile.exists()`, `ExternalFileManager.toDocumentFile()`, `CachingDocumentFile` | **Stale `exists()`:** every file from `listFiles()`/`findFile()` is backed by a `SnapshotDocumentFile` whose `exists()` is hard-coded to `true`. `listFiles(dir).forEach { delete(it) }`, then `exists(it)`, still returns `true`. `length()`/`lastModified()` are frozen at listing time too, so `getLength()` after a write returns the old size. Same for `CachingDocumentFile` from `fromUri()`: it caches forever, and `delete()` doesn't invalidate the cache. |
-| [x] B5 | High | `SnapshotFileManager.deleteContent()` | *Fixed; still fails for opaque-ID providers until B23 is fixed.* `deleteContent()` starts with `allSuccess = false` and never sets it to `true`, so it **always returns `false`**. It also deletes each nested child after its parent dir is already gone (SAF dir deletion is recursive), and those calls fail. |
+| [x] B5 | High | `SnapshotFileManager.deleteContent()` | `deleteContent()` starts with `allSuccess = false` and never sets it to `true`, so it **always returns `false`**. It also deletes each nested child after its parent dir is already gone (SAF dir deletion is recursive), and those calls fail. |
 | [x] B6 | Medium | `SnapshotFileManager.delete()` | Deleting a file that isn't in the snapshot (already deleted, never existed) returns `false`, and the `check(removeSegments(...))` can throw `IllegalStateException` depending on tree shape. The other managers return `true` ("already gone"). |
 | [x] B7 | Medium | `ExternalFileManager.getParcelFileDescriptor()` | `getParcelFileDescriptor()` opens `root.holder.uri()` and **ignores the file's segments**. For `baseDir.clone(FileSegment("a.txt"))` it opens the base directory, not `a.txt`. |
 | [x] B8 | Medium | `ExternalFileManager.withFileDescriptor()` | `withFileDescriptor()`: (a) the error message does `getFileRoot<DocumentFile>()`, but the holder is a `CachingDocumentFile`, so building the message throws `ClassCastException`; (b) `?.use { func(...) } ?: throw` also throws when `func` legitimately returns `null` (the return type is `T?`). |
@@ -60,8 +60,9 @@ Plan: remove `@Synchronized` from `FileManager` after T1–T5 are fixed, not bef
 | [ ] B20 | Low | `ExternalFileManager.listFiles()`, `RawFileManager.listFiles()` | `listFiles()` wraps files in `Root.DirRoot`, so you can `clone()` a listed *file* and append segments to it without error. |
 | [ ] B21 | Low | `AbstractFile.equals()` / `hashCode()`, `ExternalFile.getFullPath()` | For SAF files, equality compares URI strings, and the same file has different strings depending on how it was reached: `baseDir.clone(segments)` gives `<root doc uri>%2Fa%2Fb.txt`, while `create()`/`findFile()` give the provider's real document URI (`root%3Aa%2Fb.txt`, or `doc42` for opaque-ID providers). So `create(base, segs) != base.clone(segs)` and they can't be used as the same map key. Fix: flatten (resolve to the real document URI) before comparing, or document that equality is representation-based. |
 | [ ] B22 | High | `FileManager.copyDirectoryWithContent()` | Works out each file's relative path by stripping `sourceDir.getFullPath()` off the file's URI string. Listed files carry the provider's real document URIs, so this only works when `sourceDir` happens to have the same string form (see B21). With an unflattened SAF `sourceDir` (`base.clone("src")`), or any opaque-ID provider, nothing gets stripped and the whole URI is recreated as nested junk dirs under the destination, **while the method returns `true`**. Fixing P4 (recursive copy) removes the string logic entirely. |
-| [ ] B23 | High | `SnapshotFileManager`, `FileManager.createSnapshot()` | Snapshot tree keys are URI strings split into segments, and lookups use `file.getFullPath()`. That only matches when the segment form equals the real document URI form: never for opaque-ID providers (Downloads, cloud), and not for path-ID providers when the tree is a **volume root** (`primary:` + `%2Fa` ≠ `primary:a`). In those cases `exists()`/`findFile()` on a snapshot always return false/null. Fix: key the tree by names relative to the snapshot root. |
+| [x] B23 | High | `SnapshotFileManager`, `FileManager.createSnapshot()` | *Fixed: the snapshot is now keyed by names relative to its root, and files returned by the snapshot are resolved through a URI→key map.* Snapshot tree keys are URI strings split into segments, and lookups use `file.getFullPath()`. That only matches when the segment form equals the real document URI form: never for opaque-ID providers (Downloads, cloud), and not for path-ID providers when the tree is a **volume root** (`primary:` + `%2Fa` ≠ `primary:a`). In those cases `exists()`/`findFile()` on a snapshot always return false/null. Fix: key the tree by names relative to the snapshot root. |
 | [x] B24 | Medium | `FileManager.createSnapshot()`, `FileManager.insertAbstractFileIntoTree()` | The snapshot is built from `dir`'s root holder URI, ignoring its segments. `createSnapshot(baseDir.clone("sub"))` snapshots `baseDir` instead of `sub`. The snapshot root itself was also never inserted into the tree, so `snapshot.exists(root)` was `false` and `snapshot.deleteContent(root)` returned `true` without deleting anything (that's what kept B5's test failing after its first fix). |
+| [ ] B25 | High | `ExternalFileManager.create()`, `RawFileManager.create()`, `FileManager.create()` | `create(baseDir, segments)` appends `segments` to `baseDir`'s **root** and ignores `baseDir`'s own segments. `create(base.clone("a"), [FileSegment("file.txt")])` creates `base/file.txt` instead of `base/a/file.txt`, on every backend (`FileOperationsTest.B25_*`). It only works by accident when `baseDir` is flattened, e.g. the result of a previous `create()`. |
 
 ---
 
@@ -86,6 +87,34 @@ and much more on SD cards or when the provider is busy.
 
 ---
 
+## 3a. Are snapshots still worth it?
+
+`SnapshotBenchmarkTest`, 5 folders × 400 files, providers in a separate process (real IPC).
+Snapshot = creation + work.
+
+| Workload | IDs | Plain `FileManager` | Snapshot before B23 fix | Snapshot after B23 fix |
+|---|---|---|---|---|
+| A: 200 lookups by path (`exists` + `getLength` + `getName`) | path | 139–172 ms | 221 ms | **99 ms** (93 + 6) |
+| B: list everything, read length + last-modified of all 2,000 files | path | 1,347–2,032 ms | 257 ms | **198 ms** |
+| A | opaque | 4,637–6,716 ms | 168 ms, **0/200 correct** | **78 ms**, 200/200 correct |
+| B | opaque | 1,216–1,249 ms | 160 ms, **0/2000 correct** | **108 ms**, 2000/2000 correct |
+
+(Plain timings vary between runs on the emulator, so ranges are shown. Call counts are exact.)
+
+- The B23 rewrite also halved snapshot creation (6 calls / 2,005 rows instead of 13 / 4,010): the
+  old code listed every directory twice.
+- Path-ID providers: building a snapshot now costs about as much as ~100–150 single lookups, so
+  snapshots pay off once a few percent of a tree is touched. Plain calls are still the right
+  choice for a handful of lookups.
+- Workload B is slow without a snapshot partly because of the B4 fix: values from `listFiles()`
+  are no longer silently reused, so every `getLength()`/`lastModified()` is a fresh query. A
+  snapshot is the explicit "values from this moment" view.
+- Opaque-ID providers: snapshots are 15–85× faster, because plain lookups list every directory on
+  the path.
+
+Decision: keep snapshots as the explicit tool for bulk work over a tree. Plain `FileManager` stays
+always-fresh.
+
 ## 4. Tests
 
 Instrumented tests live in `fsaf/src/androidTest`. They run against **test DocumentsProviders
@@ -100,6 +129,8 @@ ANDROID_SERIAL=<emulator serial> ./gradlew :fsaf:connectedDebugAndroidTest
 - `OpaqueIdDocumentsProvider`: opaque IDs (`doc42`), like Downloads or cloud providers.
 - Most test classes are parameterized over `Backend` (`SafPathIds`, `SafOpaqueIds`, `RawFiles`),
   so all backends must behave the same.
+- The providers run in their own process (`:docs`), so every call is a real binder IPC. Tests
+  reset them and read their stats through `ContentResolver.call()` (`ProviderControl`).
 - The providers count IPC calls. `PerformanceTest` asserts call budgets (deterministic) and logs
   timings under the `FSAF_BENCH` logcat tag.
 - Like several real providers, the test providers don't truncate on plain `"w"`, and they create
@@ -110,6 +141,7 @@ ANDROID_SERIAL=<emulator serial> ./gradlew :fsaf:connectedDebugAndroidTest
 Baseline (2026-10-18, before any fixes): **67/108 passing**.
 After the first batch of small fixes (B2, B3, B5–B8, B11–B13, B15–B18, B24): **93/120 passing**.
 After the lookup rewrite (B4, B10, P1–P3, P5, P6, P8, P9): **113/120 passing**.
+After the snapshot rewrite (B23, T5; test providers moved to their own process): **133/139 passing** (failures: B25 ×3, P4 ×2, B22 ×1).
 Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |
@@ -117,7 +149,7 @@ Every remaining failure is one of the open findings below.
 | ~~B2~~ | fixed | |
 | ~~B3~~ | fixed | |
 | ~~B4~~ | fixed | |
-| B5 | `SnapshotAndCopyTest.B5_snapshot_deleteContent_returnsTrueAndDeletesEverything` (opaque only, blocked by B23) | SAF opaque |
+| ~~B5~~ | fixed | |
 | ~~B6~~ | fixed | |
 | ~~B7~~ | fixed | |
 | ~~B8~~ | fixed | |
@@ -125,11 +157,12 @@ Every remaining failure is one of the open findings below.
 | ~~B13~~ | fixed | |
 | ~~B17~~ | fixed | |
 | B22 | `SnapshotAndCopyTest.copyDirectoryWithContent_intoEveryOtherBackend` | SAF opaque |
-| B23 | `SnapshotAndCopyTest.snapshot_seesExistingFiles`, `B24_snapshot_ofUnflattenedSubDirectory_snapshotsThatDirectory` (opaque), `VolumeRootTreeTest.B23_snapshot_seesExistingFiles` | SAF opaque, SAF volume root |
+| ~~B23~~ | fixed | |
 | ~~P1~~ | fixed | |
 | ~~P2~~ | fixed | |
 | ~~P3~~ | fixed | |
 | P4 | `PerformanceTest.P4_copyDirectoryIntoSaf` | SAF ×2 |
+| B25 | `FileOperationsTest.B25_create_withBaseDirThatHasSegments_createsInsideIt` | all 3 |
 
 B9 and B1 have tests (`B9_specialCharactersInNames_roundTrip`, `B1_listFiles_largeMixedDirectory_directoriesFirst`)
 that pass today. B9 only bites through `equals`/snapshot keys (B21/B23), and B1 doesn't crash in

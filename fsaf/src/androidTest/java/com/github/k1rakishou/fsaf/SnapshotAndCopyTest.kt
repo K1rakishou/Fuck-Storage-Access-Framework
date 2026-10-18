@@ -54,6 +54,68 @@ class SnapshotAndCopyTest(private val backend: Backend) {
   }
 
   @Test
+  fun snapshot_filesReturnedBySnapshot_canBeUsedWithIt() {
+    env.createOnDisk("a/b/file.txt", "123")
+
+    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+
+    val a = snapshot.listFiles(env.baseDir).single()
+    assertEquals("a", snapshot.getName(a))
+
+    val b = snapshot.findFile(a, "b")!!
+    assertTrue(snapshot.isDirectory(b))
+
+    // Listed file + segments
+    val viaSegments = b.clone(FileSegment("file.txt"))
+    assertTrue(snapshot.exists(viaSegments))
+    assertEquals(3L, snapshot.getLength(viaSegments))
+
+    val flattened = snapshot.flattenSegments(env.baseDir.clone(segments("a/b/file.txt")))!!
+    assertEquals("123", snapshot.getInputStream(flattened)!!.use { it.readBytes().decodeToString() })
+  }
+
+  @Test
+  fun snapshot_deleteDirectory_removesEverythingBelowIt() {
+    env.createOnDisk("a/b/file.txt")
+    env.createOnDisk("a/other.txt")
+
+    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+    assertTrue(snapshot.delete(env.baseDir.clone(segments("a"))))
+
+    assertFalse(env.rootDir.resolve("a").exists())
+    assertFalse(snapshot.exists(env.baseDir.clone(segments("a"))))
+    assertFalse(snapshot.exists(env.baseDir.clone(segments("a/b/file.txt"))))
+    assertTrue(snapshot.listFiles(env.baseDir).isEmpty())
+  }
+
+  @Test
+  fun snapshot_create_makesIntermediateDirectoriesVisible() {
+    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+
+    snapshot.create(env.baseDir, segments("x/y/file.txt"))!!
+
+    assertTrue(snapshot.isDirectory(env.baseDir.clone(segments("x"))))
+    assertTrue(snapshot.isDirectory(env.baseDir.clone(segments("x/y"))))
+    assertTrue(snapshot.isFile(env.baseDir.clone(segments("x/y/file.txt"))))
+    assertEquals(listOf("y"), snapshot.listFiles(env.baseDir.clone(segments("x"))).map { snapshot.getName(it) })
+  }
+
+  @Test
+  fun snapshot_fileOutsideOfSnapshot_doesNotExist() {
+    // For RawFiles createSnapshot() returns the plain RawFileManager on purpose (no boundary)
+    if (!backend.isSaf) {
+      return
+    }
+
+    env.createOnDisk("inside/file.txt")
+    env.createOnDisk("outside/file.txt")
+
+    val snapshot = fm.createSnapshot(env.baseDir.clone(segments("inside")), includeSubDirs = true)
+
+    assertFalse(snapshot.exists(env.baseDir.clone(segments("outside/file.txt"))))
+  }
+
+  @Test
   fun snapshot_createWriteAndRead() {
     val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
 

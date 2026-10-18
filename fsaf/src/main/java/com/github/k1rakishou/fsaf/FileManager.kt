@@ -799,54 +799,20 @@ class FileManager(
       return rawFileManager
     }
 
-    // The snapshot is built from the root's document uri, so a dir that still has segments
-    // (e.g. baseDir.clone("sub")) has to be resolved first, otherwise the root would be snapshotted
+    // A dir that still has segments (e.g. baseDir.clone("sub")) has to be resolved first,
+    // otherwise its root would be snapshotted
     val snapshotRoot = checkNotNull(flattenSegments(dir)) {
       "createSnapshot() Couldn't resolve ${dir.getFullPath()}"
-    }
-
-    val fastFileSearchTree = FastFileSearchTree<CachingDocumentFile>()
-
-    // The snapshot root itself, so that it can be used with the snapshot (exists, deleteContent)
-    val rootHolder = snapshotRoot.getFileRoot<CachingDocumentFile>().holder
-    check(fastFileSearchTree.insertSegments(rootHolder.uri().toString().splitIntoSegments(), rootHolder)) {
-      "createSnapshot() Couldn't insert the snapshot root (${rootHolder.uri()}) into the tree"
-    }
-
-    // Insert the dir too otherwise we won't be able to do anything with it's children
-    insertAbstractFileIntoTree(snapshotRoot, fastFileSearchTree)
-
-    // We only travers directories here because to get the  files we use SAFHelper.listFilesFast
-    // which is specifically designed to be used with Snapshots
-    traverseDirectory(snapshotRoot, includeSubDirs, TraverseMode.OnlyDirs) { directory ->
-      insertAbstractFileIntoTree(directory, fastFileSearchTree)
     }
 
     return SnapshotFileManager(
       appContext,
       badPathSymbolResolutionStrategy,
       directoryManager,
-      fastFileSearchTree,
+      snapshotRoot.getFileRoot<CachingDocumentFile>().holder,
+      includeSubDirs,
       pathBasedDocumentIdAuthorities
     )
-  }
-
-  private fun insertAbstractFileIntoTree(
-    abstractFile: AbstractFile,
-    fastFileSearchTree: FastFileSearchTree<CachingDocumentFile>
-  ) {
-    val parentUri = abstractFile.getFileRoot<CachingDocumentFile>().holder.uri()
-    val isBaseDir = directoryManager.isBaseDir(abstractFile)
-
-    val documentFiles = SAFHelper.listFilesFast(appContext, parentUri, isBaseDir)
-    documentFiles.forEach { documentFile ->
-      val segments = documentFile.uri().toString().splitIntoSegments()
-
-      check(fastFileSearchTree.insertSegments(segments, documentFile)) {
-        "createSnapshot() Couldn't insert new segments (${segments}) " +
-          "into the tree for file (${documentFile.uri()})"
-      }
-    }
   }
 
   /**

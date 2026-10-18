@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.FastFileSearchTree
+import com.github.k1rakishou.fsaf.FastFileSearchTreeNode
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.extensions.splitIntoSegments
 import com.github.k1rakishou.fsaf.file.AbstractFile
@@ -14,12 +15,30 @@ import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.ArrayDeque
 
+/**
+ * A point-in-time view of a SAF directory tree, see [FileManager.createSnapshot]. The whole tree is
+ * listed once when the snapshot is created (one query per directory), after that lookups don't
+ * touch the provider at all. Use it for bulk work over many files, plain [FileManager] calls are
+ * faster for scattered access.
+ *
+ * Files are identified by their names relative to the snapshot root, so a file can be passed in
+ * either as root + segments (e.g. `snapshotRoot.clone(DirectorySegment("a"), FileSegment("b.txt"))`)
+ * or as any file returned by this snapshot (listFiles, findFile, create, flattenSegments) plus
+ * optional segments. Files that are not inside the snapshot are treated as non-existent.
+ *
+ * Values (length, last modified, ...) are the ones from the time the snapshot was created, except
+ * for files created through the snapshot. Changes made outside of the snapshot are not visible.
+ *
+ * Thread-safe: every operation holds this snapshot's lock (not a global one).
+ * */
 class SnapshotFileManager(
   appContext: Context,
   badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
   directoryManager: DirectoryManager,
-  private val fastFileSearchTree: FastFileSearchTree<CachingDocumentFile>,
+  private val snapshotRoot: CachingDocumentFile,
+  includeSubDirs: Boolean,
   pathBasedDocumentIdAuthorities: Set<String> = SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
 ) : ExternalFileManager(
   appContext,
@@ -27,76 +46,109 @@ class SnapshotFileManager(
   directoryManager,
   pathBasedDocumentIdAuthorities
 ) {
+  /** Keyed by names relative to [snapshotRoot] */
+  private val fastFileSearchTree = FastFileSearchTree<CachingDocumentFile>()
 
-  override fun create(baseDir: AbstractFile): AbstractFile? {
-    val createdFile = super.create(baseDir)
-    if (createdFile != null) {
-      val result = fastFileSearchTree.insertSegments(
-        createdFile.extractSegments(),
-        createdFile.getFileRoot<CachingDocumentFile>().holder
-      )
+  /** Document uri -> its key in [fastFileSearchTree], to resolve files returned by the snapshot */
+  private val uriToKey = HashMap<String, List<String>>()
 
-      check(result) { "Couldn't insert ${createdFile.getFullPath()} into fastFileSearchTree" }
+  init {
+    val queue = ArrayDeque<Pair<CachingDocumentFile, List<String>>>()
+    queue.add(snapshotRoot to emptyList())
+
+    while (queue.isNotEmpty()) {
+      val (directory, directoryKey) = queue.poll()!!
+
+      for (child in SAFHelper.listFilesFast(appContext, directory.uri(), false)) {
+        val name = child.name()
+          ?: continue
+
+        val childKey = directoryKey + name
+        insert(childKey, child)
+
+        if (includeSubDirs && child.isDirectory()) {
+          queue.add(child to childKey)
+        }
+      }
     }
-
-    return createdFile
   }
 
+  @Synchronized
+  override fun create(baseDir: AbstractFile): AbstractFile? {
+    return create(baseDir, baseDir.getFileSegments())
+  }
+
+  @Synchronized
   override fun create(baseDir: AbstractFile, segments: List<Segment>): ExternalFile? {
     val createdFile = super.create(baseDir, segments)
-    if (createdFile != null) {
-      val result = fastFileSearchTree.insertSegments(
-        createdFile.extractSegments(),
-        createdFile.getFileRoot<CachingDocumentFile>().holder
-      )
+      ?: return null
 
-      check(result) { "Couldn't insert ${createdFile.getFullPath()} into fastFileSearchTree" }
+    // Same semantics as ExternalFileManager.create(): segments are appended to baseDir's root
+    val rootKey = keyOfRoot(baseDir)
+      ?: return createdFile
+
+    // Intermediate directories may have been created too, make sure they are all known
+    for (depth in 1 until segments.size) {
+      val prefixKey = rootKey + segments.take(depth).map { segment -> segment.name }
+      if (fastFileSearchTree.findSegment(prefixKey) == null) {
+        val intermediate = super.flattenSegments(baseDir.cloneWithRootOnly(segments.take(depth)))
+          ?: continue
+
+        insert(prefixKey, intermediate.getFileRoot<CachingDocumentFile>().holder)
+      }
     }
 
+    insert(rootKey + segments.map { segment -> segment.name }, createdFile.getFileRoot<CachingDocumentFile>().holder)
     return createdFile
   }
 
-  override fun exists(file: AbstractFile): Boolean {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.exists() ?: false
-  }
+  @Synchronized
+  override fun exists(file: AbstractFile): Boolean = find(file)?.exists() ?: false
 
-  override fun isFile(file: AbstractFile): Boolean {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.isFile() ?: false
-  }
+  @Synchronized
+  override fun isFile(file: AbstractFile): Boolean = find(file)?.isFile() ?: false
 
-  override fun isDirectory(file: AbstractFile): Boolean {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.isDirectory() ?: false
-  }
+  @Synchronized
+  override fun isDirectory(file: AbstractFile): Boolean = find(file)?.isDirectory() ?: false
 
-  override fun canRead(file: AbstractFile): Boolean {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.canRead() ?: false
-  }
+  @Synchronized
+  override fun canRead(file: AbstractFile): Boolean = find(file)?.canRead() ?: false
 
-  override fun canWrite(file: AbstractFile): Boolean {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.canWrite() ?: false
-  }
+  @Synchronized
+  override fun canWrite(file: AbstractFile): Boolean = find(file)?.canWrite() ?: false
 
   override fun getSegmentNames(file: AbstractFile): List<String> {
     return file.getFullPath().splitIntoSegments()
   }
 
+  @Synchronized
   override fun delete(file: AbstractFile): Boolean {
-    val segments = file.extractSegments()
-
-    val cachedFile = fastFileSearchTree.findSegment(segments)
+    val key = keyOf(file)
       // Not in the snapshot, so it's already gone (same as the other managers)
+      ?: return true
+
+    if (key.isEmpty()) {
+      // The snapshot root itself
+      return snapshotRoot.delete()
+    }
+
+    val cachedFile = fastFileSearchTree.findSegment(key)
       ?: return true
 
     if (!cachedFile.delete()) {
       return false
     }
 
-    fastFileSearchTree.removeSegments(segments)
+    remove(key)
     return true
   }
 
+  @Synchronized
   override fun deleteContent(dir: AbstractFile): Boolean {
-    val cachedDir = fastFileSearchTree.findSegment(dir.extractSegments())
+    val key = keyOf(dir)
+      ?: return true
+
+    val cachedDir = find(dir)
     if (cachedDir != null && !cachedDir.isDirectory()) {
       Log.e(
         TAG,
@@ -105,22 +157,16 @@ class SnapshotFileManager(
       return false
     }
 
-    // Only the direct children: deleting a directory deletes everything inside it. Collected
-    // first so the tree isn't modified while it's being visited.
-    val children = mutableListOf<CachingDocumentFile>()
-    fastFileSearchTree.visitEverySegmentAfterPath(getSegmentNames(dir), false) { node ->
-      node.getNodeValue()?.let { children += it }
-    }
-
     var allSuccess = true
 
-    for (child in children) {
+    // Only the direct children: deleting a directory deletes everything inside it
+    for ((childKey, child) in children(key)) {
       if (!child.delete()) {
         allSuccess = false
         continue
       }
 
-      fastFileSearchTree.removeSegments(child.uri().toString().splitIntoSegments())
+      remove(childKey)
     }
 
     // This may delete only some files and leave other but at least you will know that something
@@ -128,15 +174,11 @@ class SnapshotFileManager(
     return allSuccess
   }
 
+  @Synchronized
   override fun getInputStream(file: AbstractFile): InputStream? {
-    val cachedFile = fastFileSearchTree.findSegment(file.extractSegments())
+    val cachedFile = find(file)
     if (cachedFile == null) {
-      Log.e(TAG, "getInputStream() fastFileSearchTree.findSegment() returned null")
-      return null
-    }
-
-    if (!cachedFile.exists()) {
-      Log.e(TAG, "getInputStream() cachedFile does not exist, uri = ${cachedFile.uri()}")
+      Log.e(TAG, "getInputStream() file is not in the snapshot, path = ${file.getFullPath()}")
       return null
     }
 
@@ -154,15 +196,11 @@ class SnapshotFileManager(
     return contentResolver.openInputStream(cachedFile.uri())
   }
 
+  @Synchronized
   override fun getOutputStream(file: AbstractFile): OutputStream? {
-    val cachedFile = fastFileSearchTree.findSegment(file.extractSegments())
+    val cachedFile = find(file)
     if (cachedFile == null) {
-      Log.e(TAG, "getOutputStream() fastFileSearchTree.findSegment() returned null")
-      return null
-    }
-
-    if (!cachedFile.exists()) {
-      Log.e(TAG, "getOutputStream() cachedFile does not exist, uri = ${cachedFile.uri()}")
+      Log.e(TAG, "getOutputStream() file is not in the snapshot, path = ${file.getFullPath()}")
       return null
     }
 
@@ -181,82 +219,143 @@ class SnapshotFileManager(
     return contentResolver.openOutputStream(cachedFile.uri(), "wt")
   }
 
-  override fun getName(file: AbstractFile): String? {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.name()
-  }
+  @Synchronized
+  override fun getName(file: AbstractFile): String? = find(file)?.name()
 
+  @Synchronized
   override fun flattenSegments(file: AbstractFile): AbstractFile? {
-    val segments = file.extractSegments()
-    if (segments.isEmpty()) {
+    if (file.getFileSegments().isEmpty()) {
       return file
     }
 
-    val cachedFile = fastFileSearchTree.findSegment(segments)
-      ?: return null
-
-    val innerRoot = if (cachedFile.isFile()) {
-      Root.FileRoot(cachedFile, cachedFile.name()!!)
-    } else {
-      Root.DirRoot(cachedFile)
-    }
-
-    return ExternalFile(
-      appContext,
-      badPathSymbolResolutionStrategy,
-      innerRoot
-    )
+    return find(file)?.let { cachedFile -> toExternalFile(cachedFile) }
   }
 
+  @Synchronized
   override fun findFile(dir: AbstractFile, fileName: String): ExternalFile? {
-    val segments = dir.extractSegments() + fileName
-    val cachedFile = fastFileSearchTree.findSegment(segments)
+    val key = keyOf(dir)
       ?: return null
 
-    val innerRoot = if (cachedFile.isFile()) {
-      Root.FileRoot(cachedFile, cachedFile.name()!!)
-    } else {
-      Root.DirRoot(cachedFile)
+    return fastFileSearchTree.findSegment(key + fileName)
+      ?.let { cachedFile -> toExternalFile(cachedFile) }
+  }
+
+  @Synchronized
+  override fun getLength(file: AbstractFile): Long = find(file)?.length() ?: 0L
+
+  @Synchronized
+  override fun listFiles(dir: AbstractFile): List<ExternalFile> {
+    val key = keyOf(dir)
+      ?: return emptyList()
+
+    return children(key).map { (_, cachedFile) ->
+      ExternalFile(
+        appContext,
+        badPathSymbolResolutionStrategy,
+        Root.DirRoot(cachedFile)
+      )
+    }
+  }
+
+  @Synchronized
+  override fun lastModified(file: AbstractFile): Long = find(file)?.lastModified() ?: 0L
+
+  /**
+   * Key of [file] relative to the snapshot root ([] for the root itself), or null if [file] is not
+   * inside the snapshot.
+   * */
+  private fun keyOf(file: AbstractFile): List<String>? {
+    val rootKey = keyOfRoot(file)
+      ?: return null
+
+    return rootKey + file.getFileSegments().map { segment -> segment.name }
+  }
+
+  private fun keyOfRoot(file: AbstractFile): List<String>? {
+    val holderUri = file.getFileRoot<CachingDocumentFile>().holder.uri().toString()
+    if (holderUri == snapshotRoot.uri().toString()) {
+      return emptyList()
     }
 
-    return ExternalFile(
-      appContext,
-      badPathSymbolResolutionStrategy,
-      innerRoot
-    )
+    return uriToKey[holderUri]
   }
 
-  override fun getLength(file: AbstractFile): Long {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.length() ?: 0L
+  private fun find(file: AbstractFile): CachingDocumentFile? {
+    val key = keyOf(file)
+      ?: return null
+
+    if (key.isEmpty()) {
+      return snapshotRoot
+    }
+
+    return fastFileSearchTree.findSegment(key)
   }
 
-  override fun listFiles(dir: AbstractFile): List<ExternalFile> {
-    val files = ArrayList<ExternalFile>(32)
+  /** Direct children of the directory with [key], with their keys */
+  private fun children(key: List<String>): List<Pair<List<String>, CachingDocumentFile>> {
+    val result = mutableListOf<Pair<List<String>, CachingDocumentFile>>()
 
-    fastFileSearchTree.visitEverySegmentAfterPath(getSegmentNames(dir), false) { node ->
-      node.getNodeValue()?.let { cachedFile ->
-        val innerRoot = if (cachedFile.isFile()) {
-          Root.FileRoot(cachedFile, cachedFile.name()!!)
-        } else {
-          Root.DirRoot(cachedFile)
-        }
-
-        files += ExternalFile(
-          appContext,
-          badPathSymbolResolutionStrategy,
-          innerRoot
-        )
+    val collect = { node: FastFileSearchTreeNode<CachingDocumentFile> ->
+      val name = node.getNodeName()
+      val value = node.getNodeValue()
+      if (name != null && value != null) {
+        result += (key + name) to value
       }
     }
 
-    return files
+    if (key.isEmpty()) {
+      val rootChildren = fastFileSearchTree.root.getNodeChildren()
+      if (rootChildren.isNotEmpty()) {
+        rootChildren.values.forEach(collect)
+      }
+    } else {
+      fastFileSearchTree.visitEverySegmentAfterPath(key, false, collect)
+    }
+
+    // Directories first, like ExternalFileManager.listFiles()
+    return result.sortedBy { (_, cachedFile) -> !cachedFile.isDirectory() }
   }
 
-  override fun lastModified(file: AbstractFile): Long {
-    return fastFileSearchTree.findSegment(file.extractSegments())?.lastModified() ?: 0L
+  private fun insert(key: List<String>, file: CachingDocumentFile) {
+    check(fastFileSearchTree.insertSegments(key, file)) {
+      "Couldn't insert $key (${file.uri()}) into the snapshot"
+    }
+
+    uriToKey[file.uri().toString()] = key
   }
 
-  private fun AbstractFile.extractSegments(): List<String> {
-    return getSegmentNames(this)
+  /** Removes [key] and everything below it */
+  private fun remove(key: List<String>) {
+    fastFileSearchTree.findSegment(key)?.let { file -> uriToKey.remove(file.uri().toString()) }
+    fastFileSearchTree.visitEverySegmentAfterPath(key, true) { node ->
+      node.getNodeValue()?.let { file -> uriToKey.remove(file.uri().toString()) }
+    }
+
+    fastFileSearchTree.removeSegments(key)
+  }
+
+  /** A copy of this file without its segments, with [segments] instead */
+  private fun AbstractFile.cloneWithRootOnly(segments: List<Segment>): AbstractFile {
+    return ExternalFile(
+      appContext,
+      badPathSymbolResolutionStrategy,
+      getFileRoot<CachingDocumentFile>(),
+      segments
+    )
+  }
+
+  private fun toExternalFile(cachedFile: CachingDocumentFile): ExternalFile {
+    val innerRoot: Root<CachingDocumentFile> = if (cachedFile.isFile()) {
+      Root.FileRoot(cachedFile, cachedFile.name() ?: "")
+    } else {
+      Root.DirRoot(cachedFile)
+    }
+
+    return ExternalFile(
+      appContext,
+      badPathSymbolResolutionStrategy,
+      innerRoot
+    )
   }
 
   companion object {
