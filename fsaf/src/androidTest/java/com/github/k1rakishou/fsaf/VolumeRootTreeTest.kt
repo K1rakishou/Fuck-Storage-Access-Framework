@@ -1,0 +1,59 @@
+package com.github.k1rakishou.fsaf
+
+import android.content.Intent
+import android.provider.DocumentsContract
+import androidx.test.platform.app.InstrumentationRegistry
+import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments
+import com.github.k1rakishou.fsaf.provider.PathIdDocumentsProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * The user picked the root of a storage volume ("primary:" on a real device), so the tree's
+ * document id ends with ':' and child ids are "root:a", not "root:/a".
+ * */
+class VolumeRootTreeTest {
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val fm = FileManager(context)
+  private val provider = TestEnvironment.provider(PathIdDocumentsProvider.AUTHORITY)
+  private val treeUri = DocumentsContract.buildTreeDocumentUri(
+    PathIdDocumentsProvider.AUTHORITY,
+    PathIdDocumentsProvider.ROOT_DOC_ID
+  )
+
+  init {
+    provider.reset()
+    context.grantUriPermission(
+      context.packageName,
+      treeUri,
+      Intent.FLAG_GRANT_READ_URI_PERMISSION or
+        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+    )
+  }
+
+  @Test
+  fun basicOperations() {
+    val baseDir = fm.fromUri(treeUri)!!
+    val file = fm.create(baseDir, segments("a/b/file.txt"))!!
+    fm.getOutputStream(file)!!.use { it.write("x".toByteArray()) }
+
+    val unflattened = baseDir.clone(segments("a/b/file.txt"))
+    assertTrue(fm.exists(unflattened))
+    assertEquals(1L, fm.getLength(unflattened))
+    assertEquals("x", File(provider.rootDir, "a/b/file.txt").readText())
+  }
+
+  @Test
+  fun B23_snapshot_seesExistingFiles() {
+    File(provider.rootDir, "a/b").mkdirs()
+    File(provider.rootDir, "a/b/file.txt").writeText("x")
+
+    val baseDir = fm.fromUri(treeUri)!!
+    val snapshot = fm.createSnapshot(baseDir, includeSubDirs = true)
+
+    assertTrue(snapshot.exists(baseDir.clone(segments("a/b/file.txt"))))
+  }
+}
