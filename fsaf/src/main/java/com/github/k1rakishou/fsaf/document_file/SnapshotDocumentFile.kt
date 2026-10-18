@@ -53,7 +53,7 @@ class SnapshotDocumentFile(
   override fun canWrite(): Boolean {
     val result = appContext.checkCallingOrSelfUriPermission(
       uri(),
-      Intent.FLAG_GRANT_READ_URI_PERMISSION
+      Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     )
 
     if (result != PackageManager.PERMISSION_GRANTED) {
@@ -84,10 +84,7 @@ class SnapshotDocumentFile(
 
   override fun name(): String? = fileName
 
-  override fun length(): Long {
-    check(!isDirectory()) { "Cannot get the length of a directory" }
-    return fileLength
-  }
+  override fun length(): Long = fileLength
 
   override fun lastModified(): Long = fileLastModified
 

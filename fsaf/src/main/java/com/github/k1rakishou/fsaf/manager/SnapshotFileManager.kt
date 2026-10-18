@@ -74,22 +74,23 @@ class SnapshotFileManager(
   }
 
   override fun delete(file: AbstractFile): Boolean {
-    val result = fastFileSearchTree.findSegment(file.extractSegments())?.delete() ?: false
-    check(fastFileSearchTree.removeSegments(file.extractSegments())) {
-      "Couldn't remove ${file.getFullPath()} from fastFileSearchTree"
+    val segments = file.extractSegments()
+
+    val cachedFile = fastFileSearchTree.findSegment(segments)
+      // Not in the snapshot, so it's already gone (same as the other managers)
+      ?: return true
+
+    if (!cachedFile.delete()) {
+      return false
     }
 
-    return result
+    fastFileSearchTree.removeSegments(segments)
+    return true
   }
 
   override fun deleteContent(dir: AbstractFile): Boolean {
     val cachedDir = fastFileSearchTree.findSegment(dir.extractSegments())
-    if (cachedDir == null) {
-      // Already deleted
-      return true
-    }
-
-    if (!cachedDir.isDirectory()) {
+    if (cachedDir != null && !cachedDir.isDirectory()) {
       Log.e(
         TAG,
         "deleteContent() Only directories are supported (files can't have contents anyway)"
@@ -97,21 +98,22 @@ class SnapshotFileManager(
       return false
     }
 
-    var allSuccess = false
+    // Only the direct children: deleting a directory deletes everything inside it. Collected
+    // first so the tree isn't modified while it's being visited.
+    val children = mutableListOf<CachingDocumentFile>()
+    fastFileSearchTree.visitEverySegmentAfterPath(getSegmentNames(dir), false) { node ->
+      node.getNodeValue()?.let { children += it }
+    }
 
-    fastFileSearchTree.visitEverySegmentAfterPath(getSegmentNames(dir), true) { node ->
-      val file = node.getNodeValue()
-      val success = file?.delete() ?: true
+    var allSuccess = true
 
-      if (!success) {
+    for (child in children) {
+      if (!child.delete()) {
         allSuccess = false
-      } else if (file != null) {
-        val segments = file.uri().toString().splitIntoSegments()
-
-        check(fastFileSearchTree.removeSegments(segments)) {
-          "Couldn't remove ${file.uri()} from fastFileSearchTree"
-        }
+        continue
       }
+
+      fastFileSearchTree.removeSegments(child.uri().toString().splitIntoSegments())
     }
 
     // This may delete only some files and leave other but at least you will know that something
@@ -162,13 +164,14 @@ class SnapshotFileManager(
       return null
     }
 
-    if (!cachedFile.canRead()) {
-      Log.e(TAG, "getOutputStream() cannot read from cachedFile, uri = ${cachedFile.uri()}")
+    if (!cachedFile.canWrite()) {
+      Log.e(TAG, "getOutputStream() cannot write to cachedFile, uri = ${cachedFile.uri()}")
       return null
     }
 
     val contentResolver = appContext.contentResolver
-    return contentResolver.openOutputStream(cachedFile.uri())
+    // "wt" because plain "w" (the default) doesn't truncate the file on some providers
+    return contentResolver.openOutputStream(cachedFile.uri(), "wt")
   }
 
   override fun getName(file: AbstractFile): String? {

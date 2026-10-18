@@ -430,7 +430,7 @@ class FileManager(
     }
 
     if (!exists(destDir)) {
-      Log.e(TAG, "Destination directory does not exists, path = ${sourceDir.getFullPath()}")
+      Log.e(TAG, "Destination directory does not exists, path = ${destDir.getFullPath()}")
       return false
     }
 
@@ -528,7 +528,7 @@ class FileManager(
         }
       }
 
-      val result = updateFunc?.invoke(currentFileIndex, totalFilesCount) ?: false
+      val result = updateFunc?.invoke(currentFileIndex + 1, totalFilesCount) ?: false
       if (result) {
         Log.e(TAG, "Cancelled")
         return true
@@ -790,14 +790,26 @@ class FileManager(
       return rawFileManager
     }
 
+    // The snapshot is built from the root's document uri, so a dir that still has segments
+    // (e.g. baseDir.clone("sub")) has to be resolved first, otherwise the root would be snapshotted
+    val snapshotRoot = checkNotNull(flattenSegments(dir)) {
+      "createSnapshot() Couldn't resolve ${dir.getFullPath()}"
+    }
+
     val fastFileSearchTree = FastFileSearchTree<CachingDocumentFile>()
 
+    // The snapshot root itself, so that it can be used with the snapshot (exists, deleteContent)
+    val rootHolder = snapshotRoot.getFileRoot<CachingDocumentFile>().holder
+    check(fastFileSearchTree.insertSegments(rootHolder.uri().toString().splitIntoSegments(), rootHolder)) {
+      "createSnapshot() Couldn't insert the snapshot root (${rootHolder.uri()}) into the tree"
+    }
+
     // Insert the dir too otherwise we won't be able to do anything with it's children
-    insertAbstractFileIntoTree(dir, fastFileSearchTree)
+    insertAbstractFileIntoTree(snapshotRoot, fastFileSearchTree)
 
     // We only travers directories here because to get the  files we use SAFHelper.listFilesFast
     // which is specifically designed to be used with Snapshots
-    traverseDirectory(dir, includeSubDirs, TraverseMode.OnlyDirs) { directory ->
+    traverseDirectory(snapshotRoot, includeSubDirs, TraverseMode.OnlyDirs) { directory ->
       insertAbstractFileIntoTree(directory, fastFileSearchTree)
     }
 

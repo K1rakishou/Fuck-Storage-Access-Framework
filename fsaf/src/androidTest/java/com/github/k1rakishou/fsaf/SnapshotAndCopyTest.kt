@@ -4,6 +4,7 @@ import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments
 import com.github.k1rakishou.fsaf.file.FileSegment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +28,29 @@ class SnapshotAndCopyTest(private val backend: Backend) {
     assertEquals(1L, snapshot.getLength(file1))
     assertEquals("file1.txt", snapshot.getName(file1))
     assertFalse(snapshot.exists(env.baseDir.clone(segments("a/b/missing.txt"))))
+  }
+
+  @Test
+  fun snapshot_rootExists() {
+    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+
+    assertTrue(snapshot.exists(env.baseDir))
+    assertTrue(snapshot.isDirectory(env.baseDir))
+  }
+
+  @Test
+  fun B24_snapshot_ofUnflattenedSubDirectory_snapshotsThatDirectory() {
+    if (!backend.isSaf) {
+      return
+    }
+
+    env.createOnDisk("sub/inner/file.txt", "1")
+    env.createOnDisk("outside.txt", "2")
+
+    val snapshot = fm.createSnapshot(env.baseDir.clone(segments("sub")), includeSubDirs = true)
+    val listed = snapshot.listFiles(fm.flattenSegments(env.baseDir.clone(segments("sub")))!!)
+
+    assertEquals(listOf("inner"), listed.map { snapshot.getName(it) })
   }
 
   @Test
@@ -57,6 +81,20 @@ class SnapshotAndCopyTest(private val backend: Backend) {
     val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
 
     assertTrue(snapshot.delete(env.baseDir.clone(FileSegment("missing.txt"))))
+  }
+
+  @Test
+  fun B12_snapshot_getOutputStream_withoutWritePermission_returnsNull() {
+    if (!backend.isSaf) {
+      return
+    }
+
+    env.createOnDisk("file.txt", "content")
+    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+    env.revokeWritePermission()
+
+    assertNull(snapshot.getOutputStream(env.baseDir.clone(FileSegment("file.txt"))))
+    assertEquals("content", env.rootDir.resolve("file.txt").readText())
   }
 
   @Test

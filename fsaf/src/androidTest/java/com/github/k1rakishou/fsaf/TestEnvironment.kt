@@ -111,6 +111,16 @@ class TestEnvironment(
 
   fun treeUri(): Uri = DocumentsContract.buildTreeDocumentUri(backend.authority, backend.treeDocId)
 
+  /** Takes away the write grant on the test tree, leaving read access (SAF backends only). */
+  fun revokeWritePermission() {
+    context.revokeUriPermission(treeUri(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    context.grantUriPermission(
+      context.packageName,
+      treeUri(),
+      Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+    )
+  }
+
   fun stats(): FileBackedDocumentsProvider.Stats = checkNotNull(backend.stats) {
     "Backend $backend has no provider stats"
   }

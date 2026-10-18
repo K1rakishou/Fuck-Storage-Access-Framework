@@ -278,7 +278,7 @@ class RawFileManager(
       FileDescriptorMode.Write -> FileOutputStream(fileCopy, false).use { fos -> func(fos.fd) }
       FileDescriptorMode.WriteTruncate -> FileOutputStream(
         fileCopy,
-        true
+        false
       ).use { fos -> func(fos.fd) }
       else -> {
         throw NotImplementedError("withFileDescriptor() Not implemented for " +

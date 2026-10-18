@@ -216,6 +216,20 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
+  fun B11_listedFile_withoutWritePermission_cannotBeWritten() {
+    if (!backend.isSaf) {
+      return
+    }
+
+    env.createOnDisk("file.txt", "content")
+    env.revokeWritePermission()
+
+    val listed = fm.listFiles(env.baseDir).single()
+    assertTrue(fm.canRead(listed))
+    assertFalse(fm.canWrite(listed))
+  }
+
+  @Test
   fun B13_getLength_ofListedDirectory_doesNotThrow() {
     env.mkdirsOnDisk("dir")
     val listed = fm.listFiles(env.baseDir).single()

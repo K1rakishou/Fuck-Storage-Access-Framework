@@ -7,7 +7,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
 import android.webkit.MimeTypeMap
-import androidx.documentfile.provider.DocumentFile
 import com.github.k1rakishou.fsaf.callback.*
 import com.github.k1rakishou.fsaf.callback.directory.DirectoryChooserCallback
 import com.github.k1rakishou.fsaf.callback.directory.PermanentDirectoryChooserCallback
@@ -20,7 +19,7 @@ class FileChooser(
   private val callbacksMap = hashMapOf<Int, ChooserCallback>()
   private val mimeTypeMap = MimeTypeMap.getSingleton()
 
-  private var requestCode = 10000
+  private var requestCode = FIRST_REQUEST_CODE
   private var fsafActivityCallbacks: FSAFActivityCallbacks? = null
 
   fun setCallbacks(FSAFActivityCallbacks: FSAFActivityCallbacks) {
@@ -56,7 +55,7 @@ class FileChooser(
       // with ACTION_OPEN_DOCUMENT_TREE and persistable permissions)
       intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true)
 
-      val nextRequestCode = ++requestCode
+      val nextRequestCode = nextRequestCode()
       callbacksMap[nextRequestCode] = directoryChooserCallback as ChooserCallback
 
       try {
@@ -82,7 +81,7 @@ class FileChooser(
       intent.addCategory(Intent.CATEGORY_OPENABLE)
       intent.type = "*/*"
 
-      val nextRequestCode = ++requestCode
+      val nextRequestCode = nextRequestCode()
       callbacksMap[nextRequestCode] = fileChooserCallback as ChooserCallback
 
       try {
@@ -108,7 +107,7 @@ class FileChooser(
       intent.type = "*/*"
       intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) // !
 
-      val nextRequestCode = ++requestCode
+      val nextRequestCode = nextRequestCode()
       callbacksMap[nextRequestCode] = fileMultiSelectChooserCallback
 
       try {
@@ -139,7 +138,7 @@ class FileChooser(
       intent.type = mimeTypeMap.getMimeFromFilename(fileName)
       intent.putExtra(Intent.EXTRA_TITLE, fileName)
 
-      val nextRequestCode = ++requestCode
+      val nextRequestCode = nextRequestCode()
       callbacksMap[nextRequestCode] = fileCreateCallback as ChooserCallback
 
       try {
@@ -445,28 +444,8 @@ class FileChooser(
    * Use this method to remove all of the permissions from the base directory by it's uri
    * */
   fun forgetSAFTree(directoryUri: Uri): Boolean {
-    val directory = DocumentFile.fromTreeUri(appContext, directoryUri)
-    if (directory == null) {
-      Log.e(TAG, "forgetSAFTree() DocumentFile.fromTreeUri returned null")
-      return false
-    }
-
-    if (!directory.exists()) {
-      Log.e(
-        TAG, "Couldn't revoke permissions from directory because it does not exist, " +
-          "path = $directoryUri"
-      )
-      return false
-    }
-
-    if (!directory.isDirectory) {
-      Log.e(
-        TAG, "Couldn't revoke permissions from directory it is not a directory, " +
-          "path = $directoryUri"
-      )
-      return false
-    }
-
+    // No existence check: the permission must be released even when the directory has been
+    // deleted, otherwise it leaks (the number of persisted permissions per app is limited).
     return try {
       val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
         Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -487,7 +466,18 @@ class FileChooser(
     }
   }
 
+  /**
+   * Activity request codes must fit in the lower 16 bits, so wrap around instead of growing
+   * forever.
+   * */
+  private fun nextRequestCode(): Int {
+    requestCode = if (requestCode >= MAX_REQUEST_CODE) FIRST_REQUEST_CODE else requestCode + 1
+    return requestCode
+  }
+
   companion object {
     private const val TAG = "FileChooser"
+    private const val FIRST_REQUEST_CODE = 10000
+    private const val MAX_REQUEST_CODE = 0xFFFF
   }
 }

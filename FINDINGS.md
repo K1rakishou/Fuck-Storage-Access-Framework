@@ -39,28 +39,29 @@ Plan: remove `@Synchronized` from `FileManager` after T1–T5 are fixed, not bef
 | ID | Sev | Where | Finding |
 |----|-----|-------|---------|
 | [ ] B1 | Low | `SAFHelper.ITERATED_FILE_COMPARATOR`, `RawFileManager.RAW_FILES_COMPARATOR` | Both directory-first comparators break the `Comparator` contract: `compare(dirA, dirB) == compare(dirB, dirA) == -1`. In 2,000 randomized sorts (32–2,000 entries) TimSort never threw and always put directories first, so this is **not** a crash in practice (verified 2026-10-18). Directory order within the result is arbitrary, though, and `RAW_FILES_COMPARATOR` calls `File.isDirectory` (a syscall) O(n log n) times. Fix: partition into dirs and files instead of sorting. |
-| [ ] B2 | High | `RawFileManager.withFileDescriptor()` | **`withFileDescriptor` write modes are swapped:** `Write` opens with `append=false` (truncates), and `WriteTruncate` opens with `append=true` (appends and never truncates). That's the opposite of what the enum docs promise. |
-| [ ] B3 | High | `ExternalFileManager.getOutputStream()`, `SnapshotFileManager.getOutputStream()` | `openOutputStream(uri)` uses the default mode `"w"`, which some providers don't truncate (a known Android 10+ problem). Overwriting a file with shorter content leaves the old tail behind, corrupting the file. Fix: open with `"wt"`. |
+| [x] B2 | High | `RawFileManager.withFileDescriptor()` | **`withFileDescriptor` write modes are swapped:** `Write` opens with `append=false` (truncates), and `WriteTruncate` opens with `append=true` (appends and never truncates). That's the opposite of what the enum docs promise. |
+| [x] B3 | High | `ExternalFileManager.getOutputStream()`, `SnapshotFileManager.getOutputStream()` | `openOutputStream(uri)` uses the default mode `"w"`, which some providers don't truncate (a known Android 10+ problem). Overwriting a file with shorter content leaves the old tail behind, corrupting the file. Fix: open with `"wt"`. |
 | [ ] B4 | High | `SnapshotDocumentFile.exists()`, `ExternalFileManager.toDocumentFile()`, `CachingDocumentFile` | **Stale `exists()`:** every file from `listFiles()`/`findFile()` is backed by a `SnapshotDocumentFile` whose `exists()` is hard-coded to `true`. `listFiles(dir).forEach { delete(it) }`, then `exists(it)`, still returns `true`. `length()`/`lastModified()` are frozen at listing time too, so `getLength()` after a write returns the old size. Same for `CachingDocumentFile` from `fromUri()`: it caches forever, and `delete()` doesn't invalidate the cache. |
-| [ ] B5 | High | `SnapshotFileManager.deleteContent()` | `deleteContent()` starts with `allSuccess = false` and never sets it to `true`, so it **always returns `false`**. It also deletes each nested child after its parent dir is already gone (SAF dir deletion is recursive), and those calls fail. |
-| [ ] B6 | Medium | `SnapshotFileManager.delete()` | Deleting a file that isn't in the snapshot (already deleted, never existed) returns `false`, and the `check(removeSegments(...))` can throw `IllegalStateException` depending on tree shape. The other managers return `true` ("already gone"). |
-| [ ] B7 | Medium | `ExternalFileManager.getParcelFileDescriptor()` | `getParcelFileDescriptor()` opens `root.holder.uri()` and **ignores the file's segments**. For `baseDir.clone(FileSegment("a.txt"))` it opens the base directory, not `a.txt`. |
-| [ ] B8 | Medium | `ExternalFileManager.withFileDescriptor()` | `withFileDescriptor()`: (a) the error message does `getFileRoot<DocumentFile>()`, but the holder is a `CachingDocumentFile`, so building the message throws `ClassCastException`; (b) `?.use { func(...) } ?: throw` also throws when `func` legitimately returns `null` (the return type is `T?`). |
+| [x] B5 | High | `SnapshotFileManager.deleteContent()` | *Fixed; still fails for opaque-ID providers until B23 is fixed.* `deleteContent()` starts with `allSuccess = false` and never sets it to `true`, so it **always returns `false`**. It also deletes each nested child after its parent dir is already gone (SAF dir deletion is recursive), and those calls fail. |
+| [x] B6 | Medium | `SnapshotFileManager.delete()` | Deleting a file that isn't in the snapshot (already deleted, never existed) returns `false`, and the `check(removeSegments(...))` can throw `IllegalStateException` depending on tree shape. The other managers return `true` ("already gone"). |
+| [x] B7 | Medium | `ExternalFileManager.getParcelFileDescriptor()` | `getParcelFileDescriptor()` opens `root.holder.uri()` and **ignores the file's segments**. For `baseDir.clone(FileSegment("a.txt"))` it opens the base directory, not `a.txt`. |
+| [x] B8 | Medium | `ExternalFileManager.withFileDescriptor()` | `withFileDescriptor()`: (a) the error message does `getFileRoot<DocumentFile>()`, but the holder is a `CachingDocumentFile`, so building the message throws `ClassCastException`; (b) `?.use { func(...) } ?: throw` also throws when `func` legitimately returns `null` (the return type is `T?`). |
 | [ ] B9 | Medium | `ExternalFile.getUri()` | `getUri()` appends raw segment names to the URI string without encoding. Names containing `#`, `?` or `%` produce a broken URI (`#` starts a fragment), which corrupts `getFullPath()`, `equals`/`hashCode` and snapshot keys. Spaces don't match the provider's `%20` form either. That is likely the real cause of the "SAF crashes on spaces" comment behind `FSAFUtils.BAD_SYMBOLS = " "`. Fix: `Uri.encode(name)`. |
 | [ ] B10 | Medium | `SAFHelper.findFile()` | `findFile` matches names case-insensitively and takes the first hit. On case-sensitive storage (app-private dirs, some providers), `findFile("foo.txt")` can return `Foo.txt`, so reads and writes go to the wrong file. Fix: prefer an exact match and fall back to a case-insensitive one. |
-| [ ] B11 | Medium | `SnapshotDocumentFile.canWrite()` | `canWrite()` checks `FLAG_GRANT_READ_URI_PERMISSION` instead of `FLAG_GRANT_WRITE_URI_PERMISSION`. |
-| [ ] B12 | Medium | `SnapshotFileManager.getOutputStream()` | `getOutputStream()` checks `canRead()` instead of `canWrite()`. |
-| [ ] B13 | Medium | `SnapshotDocumentFile.length()` | `length()` throws for directories, so `getLength(dir)` on any listed directory crashes. `RawFile` and the non-snapshot path return a number. Should behave the same everywhere. |
+| [x] B11 | Medium | `SnapshotDocumentFile.canWrite()` | `canWrite()` checks `FLAG_GRANT_READ_URI_PERMISSION` instead of `FLAG_GRANT_WRITE_URI_PERMISSION`. |
+| [x] B12 | Medium | `SnapshotFileManager.getOutputStream()` | `getOutputStream()` checks `canRead()` instead of `canWrite()`. |
+| [x] B13 | Medium | `SnapshotDocumentFile.length()` | `length()` throws for directories, so `getLength(dir)` on any listed directory crashes. `RawFile` and the non-snapshot path return a number. Should behave the same everywhere. |
 | [ ] B14 | Low | `SAFHelper.findManyFilesInDir()` | `findManyFilesInDir()` (public, unused internally) builds its `IN (...)` clause by joining **names** with `"?,"` instead of emitting `?` placeholders. It only works because providers ignore `selection` (see P1). It also always lists the tree root instead of `dirUri` (the FIXME there). Fix or remove. |
-| [ ] B15 | Low | `FileChooser.requestCode` | `requestCode` increments forever starting at 10000. `FragmentActivity` rejects request codes above `0xFFFF`, so after about 55k dialogs every chooser throws. Wrap it around. |
-| [ ] B16 | Low | `FileChooser.forgetSAFTree()` | `forgetSAFTree()` refuses to release the permission if the directory no longer exists, so permissions for deleted dirs leak (Android caps persisted grants at 128–512 per app). Release regardless. |
-| [ ] B17 | Low | `FileManager.copyDirectoryWithContent()` | The `copyDirectoryWithContent` progress callback gets a 0-based index, so it never reports `total/total`. |
-| [ ] B18 | Low | `FileManager.copyDirectoryWithContent()` | The "Destination directory does not exist" log prints `sourceDir`'s path. |
+| [x] B15 | Low | `FileChooser.requestCode` | `requestCode` increments forever starting at 10000. `FragmentActivity` rejects request codes above `0xFFFF`, so after about 55k dialogs every chooser throws. Wrap it around. |
+| [x] B16 | Low | `FileChooser.forgetSAFTree()` | `forgetSAFTree()` refuses to release the permission if the directory no longer exists, so permissions for deleted dirs leak (Android caps persisted grants at 128–512 per app). Release regardless. |
+| [x] B17 | Low | `FileManager.copyDirectoryWithContent()` | The `copyDirectoryWithContent` progress callback gets a 0-based index, so it never reports `total/total`. |
+| [x] B18 | Low | `FileManager.copyDirectoryWithContent()` | The "Destination directory does not exist" log prints `sourceDir`'s path. |
 | [ ] B19 | Low | `ExternalFileManager.create()`, `RawFileManager.create()` | `create(file)` on a file obtained from `fromUri()`/`fromRawFile()` (`FileRoot`, no segments) hits `check(root !is FileRoot)` and throws, even though "create an existing file" should just return it. The check should run after the empty-segments shortcut. |
 | [ ] B20 | Low | `ExternalFileManager.listFiles()`, `RawFileManager.listFiles()` | `listFiles()` wraps files in `Root.DirRoot`, so you can `clone()` a listed *file* and append segments to it without error. |
 | [ ] B21 | Low | `AbstractFile.equals()` / `hashCode()`, `ExternalFile.getFullPath()` | For SAF files, equality compares URI strings, and the same file has different strings depending on how it was reached: `baseDir.clone(segments)` gives `<root doc uri>%2Fa%2Fb.txt`, while `create()`/`findFile()` give the provider's real document URI (`root%3Aa%2Fb.txt`, or `doc42` for opaque-ID providers). So `create(base, segs) != base.clone(segs)` and they can't be used as the same map key. Fix: flatten (resolve to the real document URI) before comparing, or document that equality is representation-based. |
 | [ ] B22 | High | `FileManager.copyDirectoryWithContent()` | Works out each file's relative path by stripping `sourceDir.getFullPath()` off the file's URI string. Listed files carry the provider's real document URIs, so this only works when `sourceDir` happens to have the same string form (see B21). With an unflattened SAF `sourceDir` (`base.clone("src")`), or any opaque-ID provider, nothing gets stripped and the whole URI is recreated as nested junk dirs under the destination, **while the method returns `true`**. Fixing P4 (recursive copy) removes the string logic entirely. |
 | [ ] B23 | High | `SnapshotFileManager`, `FileManager.createSnapshot()` | Snapshot tree keys are URI strings split into segments, and lookups use `file.getFullPath()`. That only matches when the segment form equals the real document URI form: never for opaque-ID providers (Downloads, cloud), and not for path-ID providers when the tree is a **volume root** (`primary:` + `%2Fa` ≠ `primary:a`). In those cases `exists()`/`findFile()` on a snapshot always return false/null. Fix: key the tree by names relative to the snapshot root. |
+| [x] B24 | Medium | `FileManager.createSnapshot()`, `FileManager.insertAbstractFileIntoTree()` | The snapshot is built from `dir`'s root holder URI, ignoring its segments. `createSnapshot(baseDir.clone("sub"))` snapshots `baseDir` instead of `sub`. The snapshot root itself was also never inserted into the tree, so `snapshot.exists(root)` was `false` and `snapshot.deleteContent(root)` returned `true` without deleting anything (that's what kept B5's test failing after its first fix). |
 
 ---
 
@@ -106,22 +107,24 @@ ANDROID_SERIAL=<emulator serial> ./gradlew :fsaf:connectedDebugAndroidTest
 
 ### Which test reproduces which finding
 
-Baseline (2026-10-18, before any fixes): **67/108 passing**. Every failure is one of these:
+Baseline (2026-10-18, before any fixes): **67/108 passing**.
+After the first batch of small fixes (B2, B3, B5–B8, B11–B13, B15–B18, B24): **93/120 passing**.
+Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |
 |---------|-----------------|----------|
-| B2 | `FileOperationsTest.B2_withFileDescriptor_writeTruncate_truncates` | Raw |
-| B3 | `FileOperationsTest.B3_overwriteWithShorterContent_truncatesFile` | SAF ×2 |
+| ~~B2~~ | fixed | |
+| ~~B3~~ | fixed | |
 | B4 | `FileOperationsTest.B4_*` (3 tests), `ConcurrencyTest.concurrentReadsAndWrites_ofDifferentFiles_areConsistent` (stale cached length, not a threading issue) | SAF ×2 |
-| B5 | `SnapshotAndCopyTest.B5_snapshot_deleteContent_returnsTrueAndDeletesEverything` | SAF ×2 |
-| B6 | `SnapshotAndCopyTest.B6_snapshot_deleteMissingFile_returnsTrue` | SAF ×2 |
-| B7 | `FileOperationsTest.B7_getParcelFileDescriptor_ofUnflattenedFile_opensThatFile` | SAF ×2 |
-| B8 | `FileOperationsTest.B8_withFileDescriptor_funcReturningNull_returnsNull` | SAF ×2 |
+| B5 | `SnapshotAndCopyTest.B5_snapshot_deleteContent_returnsTrueAndDeletesEverything` (opaque only, blocked by B23) | SAF opaque |
+| ~~B6~~ | fixed | |
+| ~~B7~~ | fixed | |
+| ~~B8~~ | fixed | |
 | B10 | `FileOperationsTest.B10_findFile_prefersExactCaseMatch` | SAF ×2 |
-| B13 | `FileOperationsTest.B13_getLength_ofListedDirectory_doesNotThrow` | SAF ×2 |
-| B17 | `SnapshotAndCopyTest.B17_copyDirectoryWithContent_progressReachesTotal` | all 3 |
+| ~~B13~~ | fixed | |
+| ~~B17~~ | fixed | |
 | B22 | `SnapshotAndCopyTest.copyDirectoryWithContent_intoEveryOtherBackend` | SAF opaque |
-| B23 | `SnapshotAndCopyTest.snapshot_seesExistingFiles` (opaque), `VolumeRootTreeTest.B23_snapshot_seesExistingFiles` | SAF opaque, SAF volume root |
+| B23 | `SnapshotAndCopyTest.snapshot_seesExistingFiles`, `B24_snapshot_ofUnflattenedSubDirectory_snapshotsThatDirectory` (opaque), `VolumeRootTreeTest.B23_snapshot_seesExistingFiles` | SAF opaque, SAF volume root |
 | P1 | `PerformanceTest.P1_*` (3 tests) | SAF path IDs |
 | P2 | `PerformanceTest.P2_existsIsFileThenRead`, `P2_delete` | SAF path IDs (delete: both) |
 | P3 | `PerformanceTest.P3_*` (2 tests) | SAF ×2 |
@@ -142,5 +145,7 @@ lock; it guards T1–T5.
 | `exists` + `isFile` + read | 0.9 ms | 7 | 6 |
 | copy 66 entries into SAF | 115 ms | 557 | 822 |
 
-Not covered yet: T3/T4 can't fail until the global lock is removed. B11/B12/B14–B16 and
-B18–B21 need small targeted tests, best added alongside each fix.
+Not covered yet: T3/T4 can't fail until the global lock is removed. B15, B16 and B18 (fixed)
+have no tests: B15/B16 need an Activity, and B18 is a log message. B14 and B19–B21 still need
+tests, best added alongside each fix. Tests added with fixes (B11, B12, B24,
+`snapshot_rootExists`) were checked to fail on the old code.

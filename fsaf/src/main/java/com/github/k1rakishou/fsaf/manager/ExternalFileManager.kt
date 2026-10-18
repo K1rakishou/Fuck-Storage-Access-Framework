@@ -250,7 +250,8 @@ open class ExternalFileManager(
     }
 
     val contentResolver = appContext.contentResolver
-    return contentResolver.openOutputStream(documentFile.uri())
+    // "wt" because plain "w" (the default) doesn't truncate the file on some providers
+    return contentResolver.openOutputStream(documentFile.uri(), "wt")
   }
 
   override fun getName(file: AbstractFile): String? {
@@ -378,10 +379,13 @@ open class ExternalFileManager(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode
   ): ParcelFileDescriptor? {
-    return appContext.contentResolver.openFileDescriptor(
-      file.getFileRoot<CachingDocumentFile>().holder.uri(),
-      fileDescriptorMode.mode
-    )
+    val documentFile = toDocumentFile(file.clone())
+    if (documentFile == null) {
+      Log.e(TAG, "getParcelFileDescriptor() toDocumentFile() returned null")
+      return null
+    }
+
+    return appContext.contentResolver.openFileDescriptor(documentFile.uri(), fileDescriptorMode.mode)
   }
 
   override fun <T> withFileDescriptor(
@@ -394,12 +398,12 @@ open class ExternalFileManager(
       return null
     }
 
-    return getParcelFileDescriptor(file, fileDescriptorMode)
-      ?.use { pfd -> func(pfd.fileDescriptor) }
+    val parcelFileDescriptor = getParcelFileDescriptor(file, fileDescriptorMode)
       ?: throw IllegalStateException(
-        "withFileDescriptor() Could not get ParcelFileDescriptor " +
-          "from root with uri = ${file.getFileRoot<DocumentFile>().holder.uri}"
+        "withFileDescriptor() Could not get ParcelFileDescriptor for ${file.getFullPath()}"
       )
+
+    return parcelFileDescriptor.use { pfd -> func(pfd.fileDescriptor) }
   }
 
   private fun toDocumentFile(file: AbstractFile): CachingDocumentFile? {
