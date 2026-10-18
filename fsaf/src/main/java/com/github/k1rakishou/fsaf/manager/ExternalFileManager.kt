@@ -12,6 +12,7 @@ import com.github.k1rakishou.fsaf.extensions.getMimeFromFilename
 import com.github.k1rakishou.fsaf.extensions.splitIntoSegments
 import com.github.k1rakishou.fsaf.file.*
 import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
+import com.github.k1rakishou.fsaf.util.CreateLocks
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import java.io.FileDescriptor
 import java.io.InputStream
@@ -62,7 +63,7 @@ open class ExternalFileManager(
         "segments = ${segments.joinToString()}"
     }
 
-    if (isPathBased(root.holder)) {
+    if (isPathBased(root.holder) && segments.size > 1) {
       // One query when the whole thing already exists (the common case)
       val existing = SAFHelper.findDeepFile(
         appContext,
@@ -77,83 +78,33 @@ open class ExternalFileManager(
     }
 
     var newFile: CachingDocumentFile? = null
-    // Once a segment had to be created, everything after it is missing too, no need to look.
-    // With a single segment the query above already told us it's missing.
-    var lookUpExisting = !(isPathBased(root.holder) && segments.size == 1)
 
     for (segment in segments) {
       val innerFile = newFile ?: root.holder
 
-      val mimeType = if (segment.isFileName) {
-        mimeTypeMap.getMimeFromFilename(segment.name)
-      } else {
-        DocumentsContract.Document.MIME_TYPE_DIR
+      // Looking up and creating must be atomic, otherwise two threads may both see the segment
+      // as missing and both create it
+      val segmentFile = CreateLocks.withLock(innerFile.uri().toString(), segment.name) {
+        findChild(innerFile, segment.name) ?: createChild(innerFile, segment)
       }
 
-      if (lookUpExisting) {
-        // Check whether this segment already exists on the disk
-        val foundFile = findChild(innerFile, segment.name)
-
-        if (foundFile != null) {
-          if (foundFile.isFile()) {
-            // Ignore any left segments (which we shouldn't have) after encountering fileName
-            // segment
-            return ExternalFile(
-              appContext,
-              Root.FileRoot(foundFile, segment.name)
-            )
-          } else {
-            newFile = foundFile
-          }
-
-          continue
-        }
-
-        lookUpExisting = false
-      }
-
-      val newUri = DocumentsContract.createDocument(
-        appContext.contentResolver,
-        innerFile.uri(),
-        mimeType,
-        segment.name
-      )
-
-      if (newUri == null) {
-        Log.e(
-          TAG, "create() DocumentsContract.createDocument returned null, " +
-            "file.uri = ${innerFile.uri()}, segment.name = ${segment.name}"
-        )
+      if (segmentFile == null) {
         return null
       }
 
-      val createdFile = if (segment.isFileName) {
-        DocumentFile.fromSingleUri(appContext, newUri)
-      } else {
-        DocumentFile.fromTreeUri(appContext, newUri)
-      }
-
-      if (createdFile == null) {
-        Log.e(TAG, "create() Couldn't create DocumentFile out of uri, directoryUri = ${newUri}")
-        return null
-      }
-
-      if (segment.isFileName) {
+      // Found documents know their type already, a just created one is what we asked for (asking it
+      // would cost an IPC)
+      val isFile = if (segmentFile is SnapshotDocumentFile) segmentFile.isFile() else segment.isFileName
+      if (isFile) {
         // Ignore any left segments (which we shouldn't have) after encountering fileName
         // segment
-
-        val newRoot = Root.FileRoot(
-          CachingDocumentFile(appContext, createdFile),
-          segment.name
-        )
-
         return ExternalFile(
           appContext,
-          newRoot
+          Root.FileRoot(segmentFile, segment.name)
         )
-      } else {
-        newFile = CachingDocumentFile(appContext, createdFile)
       }
+
+      newFile = segmentFile
     }
 
     if (newFile == null) {
@@ -417,6 +368,76 @@ open class ExternalFileManager(
       )
 
     return parcelFileDescriptor.use { pfd -> func(pfd.fileDescriptor) }
+  }
+
+  /**
+   * Creates [segment] inside [parent]. Must be called under [CreateLocks] after making sure it
+   * doesn't exist yet.
+   * */
+  private fun createChild(parent: CachingDocumentFile, segment: Segment): CachingDocumentFile? {
+    val mimeType = if (segment.isFileName) {
+      mimeTypeMap.getMimeFromFilename(segment.name)
+    } else {
+      DocumentsContract.Document.MIME_TYPE_DIR
+    }
+
+    val newUri = DocumentsContract.createDocument(
+      appContext.contentResolver,
+      parent.uri(),
+      mimeType,
+      segment.name
+    )
+
+    if (newUri == null) {
+      Log.e(
+        TAG, "create() DocumentsContract.createDocument returned null, " +
+          "file.uri = ${parent.uri()}, segment.name = ${segment.name}"
+      )
+      return null
+    }
+
+    if (isPathBased(parent) && wasRenamedByProvider(parent, segment, newUri)) {
+      // Another process created the same name at the same time and the provider gave ours a
+      // "name (1)" name. Use theirs and get rid of ours.
+      val existing = findChild(parent, segment.name)
+      if (existing != null) {
+        Log.w(TAG, "create() ${segment.name} was created concurrently by someone else, using theirs")
+        DocumentsContract.deleteDocument(appContext.contentResolver, newUri)
+        return existing
+      }
+
+      // Otherwise the provider changed the name for its own reasons (e.g. characters it doesn't
+      // allow), keep what it created
+    }
+
+    val createdFile = if (segment.isFileName) {
+      DocumentFile.fromSingleUri(appContext, newUri)
+    } else {
+      DocumentFile.fromTreeUri(appContext, newUri)
+    }
+
+    if (createdFile == null) {
+      Log.e(TAG, "create() Couldn't create DocumentFile out of uri, directoryUri = ${newUri}")
+      return null
+    }
+
+    return CachingDocumentFile(appContext, createdFile)
+  }
+
+  /**
+   * For path-based document ids the id of the created document tells us its name without a query.
+   * */
+  private fun wasRenamedByProvider(
+    parent: CachingDocumentFile,
+    segment: Segment,
+    newUri: android.net.Uri
+  ): Boolean {
+    return try {
+      val expectedId = SAFHelper.buildChildDocumentId(SAFHelper.documentIdOf(parent.uri()), listOf(segment.name))
+      DocumentsContract.getDocumentId(newUri) != expectedId
+    } catch (error: IllegalArgumentException) {
+      false
+    }
   }
 
   /**

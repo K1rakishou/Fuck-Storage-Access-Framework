@@ -23,14 +23,25 @@ What *does* need protecting is this library's own mutable state, and one real ra
 
 | ID | Sev | Where | Finding |
 |----|-----|-------|---------|
-| [ ] T1 | Medium | `FileManager.managers` | `managers` is a plain `HashMap`. Today only the global lock keeps it safe. Should be a `ConcurrentHashMap` so reads need no lock. |
-| [ ] T2 | Medium | `DirectoryManager.baseDirList`, `DirectoryManager.registerBaseDir()` | `baseDirList` is a plain `HashMap` that `isBaseDir()` reads on almost every SAF operation. Needs a `ConcurrentHashMap`, and `registerBaseDir` should be atomic (check-conflicts plus put). |
-| [ ] T3 | High | `ExternalFileManager.create()` | **Check-then-create race:** `create()` looks for each segment, then calls `DocumentsContract.createDocument` if it's missing. When two threads create the same path, both see "missing" and both create it. ExternalStorageProvider then makes `dir (1)` / `file (1).txt` instead of failing, so files end up split across duplicate dirs. **This is the most likely bug the global lock was hiding.** Fix: per-path lock striping in `create()`, plus a check after creation that the returned display name is the one requested (if not, delete it and use the existing entry). |
-| [ ] T4 | Medium | `RawFileManager.create()` | Same race for raw files: `!exists() && !mkdir()` returns `null` ("could not create") when another thread created the dir between the two calls. Fix: after a failed `mkdir`/`createNewFile`, re-check `isDirectory`/`isFile`. |
+| [x] T1 | Medium | `FileManager.managers` | `managers` is a plain `HashMap`. Today only the global lock keeps it safe. Should be a `ConcurrentHashMap` so reads need no lock. |
+| [x] T2 | Medium | `DirectoryManager.baseDirList`, `DirectoryManager.registerBaseDir()` | `baseDirList` is a plain `HashMap` that `isBaseDir()` reads on almost every SAF operation. Needs a `ConcurrentHashMap`, and `registerBaseDir` should be atomic (check-conflicts plus put). |
+| [x] T3 | High | `ExternalFileManager.create()` | **Check-then-create race:** `create()` looks for each segment, then calls `DocumentsContract.createDocument` if it's missing. When two threads create the same path, both see "missing" and both create it. ExternalStorageProvider then makes `dir (1)` / `file (1).txt` instead of failing, so files end up split across duplicate dirs. **This is the most likely bug the global lock was hiding.** Fix: per-path lock striping in `create()`, plus a check after creation that the returned display name is the one requested (if not, delete it and use the existing entry). |
+| [x] T4 | Medium | `RawFileManager.create()` | Same race for raw files: `!exists() && !mkdir()` returns `null` ("could not create") when another thread created the dir between the two calls. Fix: after a failed `mkdir`/`createNewFile`, re-check `isDirectory`/`isFile`. |
 | [x] T5 | Medium | `SnapshotFileManager` | *Fixed: every snapshot operation holds that snapshot's own lock.* The snapshot's `FastFileSearchTree` is mutated by `create`/`delete`/`deleteContent` with no synchronization. Needs a lock per snapshot instance, not a global one. |
 | [ ] T6 | Low | `CachingDocumentFile` | Every getter is `@Synchronized`. It's correct, but there's a lock per property read. Once P3 lands these become immutable snapshots and the locks can go. |
+| [ ] T7 | Low | `CreateLocks`, `ExternalFileManager.create()` | `CreateLocks` keys on the parent's URI *string*, but one directory can have several URI forms: the tree form `tree/X` and the tree+document form `tree/X/document/X`. Two threads creating the same child through handles with different forms get different keys and don't exclude each other. Path-ID providers are still covered by the rename detection (T3, layer 2); opaque-ID providers can end up with a `name (1)` duplicate. Fix: key on the parent's document ID (`SAFHelper.documentIdOf`) plus authority instead of the URI string. Test: concurrent `create()` of the same path, half of the threads using the tree-form base dir and half using its flattened (tree+document) form. |
 
-Plan: remove `@Synchronized` from `FileManager` after T1–T5 are fixed, not before.
+**Done (2026-10-18): the global lock is removed.** `FileManager` has no `@Synchronized` methods
+anymore. T3 is fixed in two layers:
+1. `CreateLocks`: find-or-create of each path segment is atomic under a process-wide striped lock
+   keyed by parent + name, so separate `FileManager` instances are covered too.
+2. For path-ID providers, a `name (1)` rename by the provider is detected from the returned
+   document ID (no extra IPC). If the original name now exists, ours is deleted and theirs is
+   used. This covers races with other processes.
+
+Verified by disabling `CreateLocks`: the opaque-ID concurrency tests then fail with `a`, `a (1)`,
+`a (2)` duplicates, while path-ID tests still pass thanks to layer 2. `GlobalLockTest` checks that
+a 2-second SAF listing doesn't block other calls on the same `FileManager`.
 
 ---
 
@@ -132,6 +143,9 @@ always-fresh.
   prebuilt `FastFileSearchTree`. `FileManager.createSnapshot()` is unchanged.
 - `SAFHelper`: new `queryDocument()`. The `isTreeUri` parameter of `findFile`,
   `findCachingFile`, `findSnapshotFile` and `listFilesFast` is ignored.
+- `FileManager` no longer serializes calls (no global lock). Calls from different threads run in
+  parallel. Apps that relied on that for their own multi-step sequences (check, then act) need
+  their own synchronization.
 - Behaviour: `exists()`, length, last-modified and permissions of SAF files are always fresh
   (no stale cached values, B4). `copyDirectoryWithContent()` progress counts files and
   directories, and reaches total/total. `findFile()` prefers exact-case matches.
@@ -165,6 +179,7 @@ After the lookup rewrite (B4, B10, P1–P3, P5, P6, P8, P9): **113/120 passing**
 After the snapshot rewrite (B23, T5; test providers moved to their own process): **133/139 passing** (failures: B25 ×3, P4 ×2, B22 ×1).
 After the create/copy fixes (B19, B22, B25, P4): **148/148 passing**.
 After removing bad-symbol replacement (B26): **169/169 passing** (+ `SpacesInNamesTest`).
+After the threading fixes and removing the global lock (T1–T4): **173/173 passing**, 3 runs in a row.
 Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |
@@ -189,8 +204,8 @@ Every remaining failure is one of the open findings below.
 
 B9 and B1 have tests (`B9_specialCharactersInNames_roundTrip`, `B1_listFiles_largeMixedDirectory_directoriesFirst`)
 that pass today. B9 only bites through `equals`/snapshot keys (B21/B23), and B1 doesn't crash in
-practice. They stay as regression guards. `ConcurrencyTest` passes only because of the global
-lock; it guards T1–T5.
+practice. They stay as regression guards. `ConcurrencyTest` guards T1–T5 now that the global lock is
+gone.
 
 ### Numbers (emulator, SAF path IDs)
 
@@ -212,7 +227,7 @@ The path-ID assumption was checked against the real ExternalStorageProvider on t
 file in one query, and a missing file throws `IllegalArgumentException`, which
 `SAFHelper.queryDocument()` treats as "doesn't exist".
 
-Not covered yet: T3/T4 can't fail until the global lock is removed. B15, B16 and B18 (fixed)
+B15, B16 and B18 (fixed)
 have no tests: B15/B16 need an Activity, and B18 is a log message. B14 and B19–B21 still need
 tests, best added alongside each fix. Tests added with fixes (B11, B12, B24,
 `snapshot_rootExists`) were checked to fail on the old code.

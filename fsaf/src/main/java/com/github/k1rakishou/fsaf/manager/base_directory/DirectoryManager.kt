@@ -8,6 +8,7 @@ import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.file.AbstractFile
 import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.RawFile
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A class that is responsible for base directories registering/unregistering etc.
@@ -15,8 +16,10 @@ import com.github.k1rakishou.fsaf.file.RawFile
 open class DirectoryManager(
   private val appContext: Context
 ) {
-  private val baseDirList = mutableMapOf<Class<BaseDirectory>, BaseDirectory>()
+  private val baseDirList = ConcurrentHashMap<Class<BaseDirectory>, BaseDirectory>()
 
+  // Synchronized so that the conflict check and the registration are atomic
+  @Synchronized
   open fun registerBaseDir(clazz: Class<*>, baseDirectory: BaseDirectory) {
     checkConflictingPaths(baseDirectory)
 

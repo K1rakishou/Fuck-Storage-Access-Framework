@@ -66,13 +66,15 @@ class RawFileManager : BaseFileManager {
     for (segment in allSegments) {
       newFile = File(newFile, segment.name)
 
+      // createNewFile()/mkdir() return false when another thread created it in the meantime,
+      // which is fine as long as it's there now
       if (segment.isFileName) {
-        if (!newFile.exists() && !newFile.createNewFile()) {
+        if (!newFile.exists() && !newFile.createNewFile() && !newFile.isFile) {
           Log.e(TAG, "create() Could not create a new file, path = " + newFile.absolutePath)
           return null
         }
       } else {
-        if (!newFile.exists() && !newFile.mkdir()) {
+        if (!newFile.exists() && !newFile.mkdir() && !newFile.isDirectory) {
           Log.e(TAG, "create() Could not create a new directory, path = " + newFile.absolutePath)
           return null
         }

@@ -66,10 +66,7 @@ enum class Backend(val isSaf: Boolean) {
  * */
 class TestEnvironment(val backend: Backend) {
   val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
-  val fileManager = FileManager(
-    context,
-    pathBasedDocumentIdAuthorities = PATH_BASED_AUTHORITIES
-  )
+  val fileManager = newFileManager()
 
   /** Backing directory on disk, for asserting what actually happened. */
   val rootDir: File
@@ -169,6 +166,13 @@ class TestEnvironment(val backend: Backend) {
 
   companion object {
     const val BASE_DIR_NAME = "base"
+
+    fun newFileManager(): FileManager {
+      return FileManager(
+        InstrumentationRegistry.getInstrumentation().targetContext,
+        pathBasedDocumentIdAuthorities = PATH_BASED_AUTHORITIES
+      )
+    }
 
     /** The real defaults plus the test provider that uses path-based ids */
     val PATH_BASED_AUTHORITIES =

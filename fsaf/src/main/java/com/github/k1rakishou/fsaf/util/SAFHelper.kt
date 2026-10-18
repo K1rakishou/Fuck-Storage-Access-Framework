@@ -478,7 +478,7 @@ object SAFHelper {
    * "primary:" + [a, b] -> "primary:a/b"
    * "primary:Download" + [a, b] -> "primary:Download/a/b"
    * */
-  private fun buildChildDocumentId(parentDocumentId: String, names: List<String>): String {
+  internal fun buildChildDocumentId(parentDocumentId: String, names: List<String>): String {
     val separator = if (parentDocumentId.endsWith(':') || parentDocumentId.endsWith('/')) "" else "/"
     return parentDocumentId + separator + names.joinToString(separator = "/")
   }

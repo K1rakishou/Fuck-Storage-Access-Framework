@@ -41,6 +41,10 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   /** Called when tests wipe the root directory, so subclasses can drop cached id mappings. */
   protected open fun onReset() {}
 
+  /** Makes child listings slow, to test that a slow call doesn't block others */
+  @Volatile
+  private var listingDelayMs = 0L
+
   override fun onCreate(): Boolean = true
 
   override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
@@ -52,6 +56,10 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
       METHOD_GET_STATS -> return stats.toBundle()
       METHOD_RESET_STATS -> {
         stats.reset()
+        return Bundle()
+      }
+      METHOD_SET_LISTING_DELAY -> {
+        listingDelayMs = arg?.toLong() ?: 0L
         return Bundle()
       }
     }
@@ -88,6 +96,10 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
     sortOrder: String?
   ): Cursor {
     stats.queryChildDocuments.incrementAndGet()
+
+    if (listingDelayMs > 0) {
+      Thread.sleep(listingDelayMs)
+    }
 
     val parent = fileFor(parentDocumentId)
     val cursor = MatrixCursor(projection ?: DEFAULT_DOCUMENT_PROJECTION)
@@ -165,6 +177,7 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   }
 
   fun reset() {
+    listingDelayMs = 0L
     rootDir.deleteRecursively()
     rootDir.mkdirs()
     onReset()
@@ -265,6 +278,7 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
     const val METHOD_RESET = "fsaf_test_reset"
     const val METHOD_GET_STATS = "fsaf_test_get_stats"
     const val METHOD_RESET_STATS = "fsaf_test_reset_stats"
+    const val METHOD_SET_LISTING_DELAY = "fsaf_test_set_listing_delay"
 
     fun rootDirFor(filesDir: File, providerClass: Class<*>): File {
       return File(filesDir, "provider_${providerClass.simpleName}")

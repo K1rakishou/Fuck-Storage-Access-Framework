@@ -28,7 +28,12 @@ class ProviderControl(
     call(FileBackedDocumentsProvider.METHOD_RESET_STATS)
   }
 
-  private fun call(method: String) = checkNotNull(context.contentResolver.call(authority, method, null, null)) {
+  /** Every child listing sleeps for [delayMs] (0 to turn it off) */
+  fun setListingDelay(delayMs: Long) {
+    call(FileBackedDocumentsProvider.METHOD_SET_LISTING_DELAY, delayMs.toString())
+  }
+
+  private fun call(method: String, arg: String? = null) = checkNotNull(context.contentResolver.call(authority, method, arg, null)) {
     "Provider $authority returned null for $method"
   }
 

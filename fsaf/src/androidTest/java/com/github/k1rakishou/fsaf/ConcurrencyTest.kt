@@ -14,8 +14,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Hammers one FileManager from many threads. These pass today only because every FileManager
- * method holds one global lock. They guard the removal of that lock (findings T1-T5).
+ * Hammers FileManagers from many threads (there's no global lock anymore, see T1-T5 in
+ * FINDINGS.md).
  * */
 @RunWith(Parameterized::class)
 class ConcurrencyTest(private val backend: Backend) {
@@ -32,6 +32,28 @@ class ConcurrencyTest(private val backend: Backend) {
       assertTrue("create returned null in round $round", results.all { it != null })
 
       // No "a (1)", "b (1)" or "file (1).txt" duplicates
+      var dir = env.rootDir.resolve("round$round")
+      for (expected in listOf("a", "b", "file.txt")) {
+        assertEquals("round $round in $dir", listOf(expected), dir.list()!!.toList())
+        dir = File(dir, expected)
+      }
+    }
+  }
+
+  @Test
+  fun T3_concurrentCreateOfSamePath_fromSeparateFileManagers_createsExactlyOneOfEach() {
+    // Each thread has its own FileManager (like separate components of an app)
+    val managers = (0 until THREADS).map { TestEnvironment.newFileManager() }
+
+    repeat(ROUNDS) { round ->
+      val results = runConcurrently(THREADS) { thread ->
+        val manager = managers[thread]
+        val baseDir = if (backend.isSaf) manager.fromUri(env.treeUri())!! else manager.fromRawFile(env.rootDir)
+        manager.create(baseDir, segments("round$round/a/b/file.txt"))
+      }
+
+      assertTrue("create returned null in round $round", results.all { it != null })
+
       var dir = env.rootDir.resolve("round$round")
       for (expected in listOf("a", "b", "file.txt")) {
         assertEquals("round $round in $dir", listOf(expected), dir.list()!!.toList())
