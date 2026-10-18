@@ -5,6 +5,7 @@ import android.provider.DocumentsContract
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments
 import com.github.k1rakishou.fsaf.provider.PathIdDocumentsProvider
+import com.github.k1rakishou.fsaf.provider.ProviderControl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,8 +17,11 @@ import java.io.File
  * */
 class VolumeRootTreeTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
-  private val fm = FileManager(context)
-  private val provider = TestEnvironment.provider(PathIdDocumentsProvider.AUTHORITY)
+  private val fm = FileManager(
+    context,
+    pathBasedDocumentIdAuthorities = TestEnvironment.PATH_BASED_AUTHORITIES
+  )
+  private val provider = ProviderControl.pathIds
   private val treeUri = DocumentsContract.buildTreeDocumentUri(
     PathIdDocumentsProvider.AUTHORITY,
     PathIdDocumentsProvider.ROOT_DOC_ID

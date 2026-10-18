@@ -112,7 +112,13 @@ open class CachingDocumentFile(
     return delegate.uri
   }
 
+  @Synchronized
   fun delete(): Boolean {
-    return delegate.delete()
+    val deleted = delegate.delete()
+    if (deleted) {
+      cachedExists = false
+    }
+
+    return deleted
   }
 }

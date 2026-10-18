@@ -138,7 +138,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P4_P5_copyDirectoryIntoSaf() {
+  fun P4_copyDirectoryIntoSaf() {
     val rawEnv = TestEnvironment(Backend.RawFiles)
     for (d in 0 until 3) {
       for (f in 0 until COPY_FILES_PER_DIR) {

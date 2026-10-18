@@ -8,6 +8,7 @@ import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
+import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
 import com.github.k1rakishou.fsaf.extensions.getMimeFromFilename
 import com.github.k1rakishou.fsaf.extensions.splitIntoSegments
 import com.github.k1rakishou.fsaf.file.*
@@ -18,12 +19,20 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * Provide an API to work with SAF files
+ * Provide an API to work with SAF files.
+ *
+ * Every operation resolves the file on the provider (no stale cached state). Things that may change
+ * over time (existence, length, last modified, permissions) are always queried fresh. The file type
+ * and name of a file without segments are taken from its root since a document never changes its
+ * type (e.g. [isFile] of a deleted file that came from [listFiles] still returns true, just like
+ * [isFile] of a deleted file always did).
  * */
 open class ExternalFileManager(
   protected val appContext: Context,
   protected val badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
-  private val directoryManager: DirectoryManager
+  @Suppress("unused") private val directoryManager: DirectoryManager,
+  protected val pathBasedDocumentIdAuthorities: Set<String> =
+    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
 ) : BaseFileManager {
   private val mimeTypeMap = MimeTypeMap.getSingleton()
 
@@ -31,7 +40,6 @@ open class ExternalFileManager(
     return create(baseDir, baseDir.getFileSegments())
   }
 
-  @Suppress("UNCHECKED_CAST")
   override fun create(baseDir: AbstractFile, segments: List<Segment>): ExternalFile? {
     val root = baseDir.getFileRoot<CachingDocumentFile>()
     check(root !is Root.FileRoot) {
@@ -50,7 +58,23 @@ open class ExternalFileManager(
         "baseDir (${baseDir.getFullPath()}) does not exist")
     }
 
+    if (isPathBased(root.holder)) {
+      // One query when the whole thing already exists (the common case)
+      val existing = SAFHelper.findDeepFile(
+        appContext,
+        root.holder.uri(),
+        segments,
+        pathBasedDocumentIdAuthorities
+      )
+
+      if (existing != null && existing.isFile() == segments.last().isFileName) {
+        return toExternalFile(existing, segments.last())
+      }
+    }
+
     var newFile: CachingDocumentFile? = null
+    // Once a segment had to be created, everything after it is missing too, no need to look
+    var lookUpExisting = true
 
     for (segment in segments) {
       val innerFile = newFile ?: root.holder
@@ -61,28 +85,27 @@ open class ExternalFileManager(
         DocumentsContract.Document.MIME_TYPE_DIR
       }
 
-      // Check whether this segment already exists on the disk
-      val foundFile = SAFHelper.findCachingFile(
-        appContext,
-        innerFile.uri(),
-        segment.name,
-        directoryManager.isBaseDir(innerFile)
-      )
+      if (lookUpExisting) {
+        // Check whether this segment already exists on the disk
+        val foundFile = findChild(innerFile, segment.name)
 
-      if (foundFile != null) {
-        if (foundFile.isFile()) {
-          // Ignore any left segments (which we shouldn't have) after encountering fileName
-          // segment
-          return ExternalFile(
-            appContext,
-            badPathSymbolResolutionStrategy,
-            Root.FileRoot(foundFile, segment.name)
-          )
-        } else {
-          newFile = foundFile
+        if (foundFile != null) {
+          if (foundFile.isFile()) {
+            // Ignore any left segments (which we shouldn't have) after encountering fileName
+            // segment
+            return ExternalFile(
+              appContext,
+              badPathSymbolResolutionStrategy,
+              Root.FileRoot(foundFile, segment.name)
+            )
+          } else {
+            newFile = foundFile
+          }
+
+          continue
         }
 
-        continue
+        lookUpExisting = false
       }
 
       val newUri = DocumentsContract.createDocument(
@@ -151,38 +174,42 @@ open class ExternalFileManager(
     )
   }
 
-  override fun exists(file: AbstractFile): Boolean =
-    toDocumentFile(file.clone())?.exists() ?: false
+  override fun exists(file: AbstractFile): Boolean = resolve(file) != null
 
-  override fun isFile(file: AbstractFile): Boolean =
-    toDocumentFile(file.clone())?.isFile() ?: false
+  override fun isFile(file: AbstractFile): Boolean {
+    if (file.getFileSegments().isEmpty()) {
+      return file.getFileRoot<CachingDocumentFile>().holder.isFile()
+    }
 
-  override fun isDirectory(file: AbstractFile): Boolean =
-    toDocumentFile(file.clone())?.isDirectory() ?: false
+    return resolve(file)?.isFile() ?: false
+  }
 
-  override fun canRead(file: AbstractFile): Boolean =
-    toDocumentFile(file.clone())?.canRead() ?: false
+  override fun isDirectory(file: AbstractFile): Boolean {
+    if (file.getFileSegments().isEmpty()) {
+      return file.getFileRoot<CachingDocumentFile>().holder.isDirectory()
+    }
 
-  override fun canWrite(file: AbstractFile): Boolean =
-    toDocumentFile(file.clone())?.canWrite() ?: false
+    return resolve(file)?.isDirectory() ?: false
+  }
+
+  override fun canRead(file: AbstractFile): Boolean = resolve(file)?.canRead() ?: false
+
+  override fun canWrite(file: AbstractFile): Boolean = resolve(file)?.canWrite() ?: false
 
   override fun getSegmentNames(file: AbstractFile): List<String> {
     return file.getFullPath().splitIntoSegments()
   }
 
   override fun delete(file: AbstractFile): Boolean {
-    if (!exists(file)) {
-      return true
-    }
-
-    val documentFile = toDocumentFile(file.clone())
+    val documentFile = resolve(file)
+      // Already deleted
       ?: return true
 
     return documentFile.delete()
   }
 
   override fun deleteContent(dir: AbstractFile): Boolean {
-    val documentFile = toDocumentFile(dir.clone())
+    val documentFile = resolve(dir)
       ?: return false
 
     if (!documentFile.isDirectory()) {
@@ -190,11 +217,7 @@ open class ExternalFileManager(
       return false
     }
 
-    val filesInDirectory = SAFHelper.listFilesFast(
-      appContext,
-      documentFile.uri(),
-      directoryManager.isBaseDir(documentFile)
-    )
+    val filesInDirectory = SAFHelper.listFilesFast(appContext, documentFile.uri(), false)
 
     // This may delete only some files and leave other but at least you will know that something
     // went wrong (just don't forget to check the result)
@@ -202,14 +225,9 @@ open class ExternalFileManager(
   }
 
   override fun getInputStream(file: AbstractFile): InputStream? {
-    val documentFile = toDocumentFile(file.clone())
+    val documentFile = resolve(file)
     if (documentFile == null) {
-      Log.e(TAG, "getInputStream() toDocumentFile() returned null")
-      return null
-    }
-
-    if (!documentFile.exists()) {
-      Log.e(TAG, "getInputStream() documentFile does not exist, uri = ${documentFile.uri()}")
+      Log.e(TAG, "getInputStream() file does not exist, path = ${file.getFullPath()}")
       return null
     }
 
@@ -228,14 +246,9 @@ open class ExternalFileManager(
   }
 
   override fun getOutputStream(file: AbstractFile): OutputStream? {
-    val documentFile = toDocumentFile(file.clone())
+    val documentFile = resolve(file)
     if (documentFile == null) {
-      Log.e(TAG, "getOutputStream() toDocumentFile() returned null")
-      return null
-    }
-
-    if (!documentFile.exists()) {
-      Log.e(TAG, "getOutputStream() documentFile does not exist, uri = ${documentFile.uri()}")
+      Log.e(TAG, "getOutputStream() file does not exist, path = ${file.getFullPath()}")
       return null
     }
 
@@ -260,8 +273,12 @@ open class ExternalFileManager(
       return segments.last().name
     }
 
-    val documentFile = toDocumentFile(file.clone())
-      ?: throw IllegalStateException("getName() toDocumentFile() returned null")
+    if (segments.isEmpty()) {
+      return file.getFileRoot<CachingDocumentFile>().holder.name()
+    }
+
+    val documentFile = resolve(file)
+      ?: throw IllegalStateException("getName() file does not exist, path = ${file.getFullPath()}")
 
     return documentFile.name()
   }
@@ -273,30 +290,10 @@ open class ExternalFileManager(
       return file
     }
 
-    val parentUri = file.getFileRoot<CachingDocumentFile>().holder.uri()
+    val documentFile = findDeep(file.getFileRoot<CachingDocumentFile>().holder, segments)
+      ?: return null
 
-    val snapshotDocumentFile = SAFHelper.findDeepFile(
-      appContext,
-      parentUri,
-      segments,
-      directoryManager
-    ) as? CachingDocumentFile
-
-    if (snapshotDocumentFile == null) {
-      return null
-    }
-
-    val innerRoot = if (snapshotDocumentFile.isFile()) {
-      Root.FileRoot(snapshotDocumentFile, snapshotDocumentFile.name()!!)
-    } else {
-      Root.DirRoot(snapshotDocumentFile)
-    }
-
-    return ExternalFile(
-      appContext,
-      badPathSymbolResolutionStrategy,
-      innerRoot
-    )
+    return toExternalFile(documentFile)
   }
 
   override fun findFile(dir: AbstractFile, fileName: String): ExternalFile? {
@@ -308,60 +305,27 @@ open class ExternalFileManager(
       check(!segments.last().isFileName) { "findFile() Cannot do search when last segment is file" }
     }
 
-    val parentDocFile = if (segments.isNotEmpty()) {
-      SAFHelper.findDeepFile(
-        appContext,
-        root.holder.uri(),
-        segments,
-        directoryManager
-      )
-    } else {
-      val docFile = DocumentFile.fromSingleUri(appContext, root.holder.uri())
-      if (docFile != null) {
-        CachingDocumentFile(appContext, docFile)
-      } else {
-        null
-      }
-    }
+    val documentFile = findDeep(root.holder, segments + DirectorySegment(fileName))
+      ?: return null
 
-    if (parentDocFile == null) {
-      return null
-    }
-
-    val cachingDocFile = SAFHelper.findCachingFile(
-      appContext,
-      parentDocFile.uri(),
-      fileName,
-      directoryManager.isBaseDir(parentDocFile)
-    )
-
-    if (cachingDocFile == null || !cachingDocFile.exists()) {
-      return null
-    }
-
-    val innerRoot = if (cachingDocFile.isFile()) {
-      Root.FileRoot(cachingDocFile, cachingDocFile.name()!!)
-    } else {
-      Root.DirRoot(cachingDocFile)
-    }
-
-    return ExternalFile(
-      appContext,
-      badPathSymbolResolutionStrategy,
-      innerRoot
-    )
+    return toExternalFile(documentFile)
   }
 
-  override fun getLength(file: AbstractFile): Long = toDocumentFile(file.clone())?.length() ?: 0L
+  override fun getLength(file: AbstractFile): Long = resolve(file)?.length() ?: 0L
 
   override fun listFiles(dir: AbstractFile): List<ExternalFile> {
     val root = dir.getFileRoot<CachingDocumentFile>()
     check(root !is Root.FileRoot) { "listFiles() Cannot use listFiles with FileRoot" }
 
-    val docFile = toDocumentFile(dir.clone())
-      ?: return emptyList()
+    val dirUri = if (dir.getFileSegments().isEmpty()) {
+      // Listing a directory that doesn't exist just returns nothing, no need to check first
+      root.holder.uri()
+    } else {
+      resolve(dir)?.uri()
+        ?: return emptyList()
+    }
 
-    return SAFHelper.listFilesFast(appContext, docFile.uri(), directoryManager.isBaseDir(dir))
+    return SAFHelper.listFilesFast(appContext, dirUri, false)
       .map { snapshotFile ->
         return@map ExternalFile(
           appContext,
@@ -372,20 +336,26 @@ open class ExternalFileManager(
   }
 
   override fun lastModified(file: AbstractFile): Long {
-    return toDocumentFile(file.clone())?.lastModified() ?: 0L
+    return resolve(file)?.lastModified() ?: 0L
   }
 
   override fun getParcelFileDescriptor(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode
   ): ParcelFileDescriptor? {
-    val documentFile = toDocumentFile(file.clone())
-    if (documentFile == null) {
-      Log.e(TAG, "getParcelFileDescriptor() toDocumentFile() returned null")
-      return null
+    val uri = if (file.getFileSegments().isEmpty()) {
+      file.getFileRoot<CachingDocumentFile>().holder.uri()
+    } else {
+      val documentFile = resolve(file)
+      if (documentFile == null) {
+        Log.e(TAG, "getParcelFileDescriptor() file does not exist, path = ${file.getFullPath()}")
+        return null
+      }
+
+      documentFile.uri()
     }
 
-    return appContext.contentResolver.openFileDescriptor(documentFile.uri(), fileDescriptorMode.mode)
+    return appContext.contentResolver.openFileDescriptor(uri, fileDescriptorMode.mode)
   }
 
   override fun <T> withFileDescriptor(
@@ -406,21 +376,48 @@ open class ExternalFileManager(
     return parcelFileDescriptor.use { pfd -> func(pfd.fileDescriptor) }
   }
 
-  private fun toDocumentFile(file: AbstractFile): CachingDocumentFile? {
+  /**
+   * Looks the file up on the provider with fresh info (one query for path-based providers, one
+   * directory listing per segment otherwise). Returns null if it does not exist.
+   * */
+  private fun resolve(file: AbstractFile): SnapshotDocumentFile? {
+    val holder = file.getFileRoot<CachingDocumentFile>().holder
     val segments = file.getFileSegments()
+
     if (segments.isEmpty()) {
-      return file.getFileRoot<CachingDocumentFile>().holder
+      return SAFHelper.queryDocument(appContext, holder.uri())
     }
 
-    val parentUri = file.getFileRoot<CachingDocumentFile>()
-      .holder
-      .uri()
+    return findDeep(holder, segments)
+  }
 
-    return SAFHelper.findDeepFile(
+  private fun findDeep(parent: CachingDocumentFile, segments: List<Segment>): SnapshotDocumentFile? {
+    if (segments.isEmpty()) {
+      return SAFHelper.queryDocument(appContext, parent.uri())
+    }
+
+    return SAFHelper.findDeepFile(appContext, parent.uri(), segments, pathBasedDocumentIdAuthorities)
+  }
+
+  private fun findChild(parent: CachingDocumentFile, name: String): SnapshotDocumentFile? {
+    return findDeep(parent, listOf(DirectorySegment(name)))
+  }
+
+  private fun isPathBased(file: CachingDocumentFile): Boolean {
+    return file.uri().authority in pathBasedDocumentIdAuthorities
+  }
+
+  private fun toExternalFile(documentFile: SnapshotDocumentFile, lastSegment: Segment? = null): ExternalFile {
+    val innerRoot: Root<CachingDocumentFile> = if (documentFile.isFile()) {
+      Root.FileRoot(documentFile, documentFile.name() ?: lastSegment?.name ?: "")
+    } else {
+      Root.DirRoot(documentFile)
+    }
+
+    return ExternalFile(
       appContext,
-      parentUri,
-      segments,
-      directoryManager
+      badPathSymbolResolutionStrategy,
+      innerRoot
     )
   }
 

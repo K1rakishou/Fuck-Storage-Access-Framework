@@ -11,6 +11,7 @@ import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.Root
 import com.github.k1rakishou.fsaf.file.Segment
 import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
+import com.github.k1rakishou.fsaf.util.SAFHelper
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -18,8 +19,14 @@ class SnapshotFileManager(
   appContext: Context,
   badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
   directoryManager: DirectoryManager,
-  private val fastFileSearchTree: FastFileSearchTree<CachingDocumentFile>
-) : ExternalFileManager(appContext, badPathSymbolResolutionStrategy, directoryManager) {
+  private val fastFileSearchTree: FastFileSearchTree<CachingDocumentFile>,
+  pathBasedDocumentIdAuthorities: Set<String> = SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
+) : ExternalFileManager(
+  appContext,
+  badPathSymbolResolutionStrategy,
+  directoryManager,
+  pathBasedDocumentIdAuthorities
+) {
 
   override fun create(baseDir: AbstractFile): AbstractFile? {
     val createdFile = super.create(baseDir)

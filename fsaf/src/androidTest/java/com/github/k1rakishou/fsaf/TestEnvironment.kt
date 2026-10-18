@@ -11,7 +11,9 @@ import com.github.k1rakishou.fsaf.file.FileSegment
 import com.github.k1rakishou.fsaf.file.Segment
 import com.github.k1rakishou.fsaf.provider.FileBackedDocumentsProvider
 import com.github.k1rakishou.fsaf.provider.OpaqueIdDocumentsProvider
+import com.github.k1rakishou.fsaf.provider.ProviderControl
 import com.github.k1rakishou.fsaf.provider.PathIdDocumentsProvider
+import com.github.k1rakishou.fsaf.util.SAFHelper
 import java.io.File
 
 /**
@@ -51,10 +53,10 @@ enum class Backend(val isSaf: Boolean) {
   val treeRelativePath: String
     get() = if (this == SafPathIds) TestEnvironment.BASE_DIR_NAME else ""
 
-  val stats: FileBackedDocumentsProvider.Stats?
+  val provider: ProviderControl?
     get() = when (this) {
-      SafPathIds -> PathIdDocumentsProvider.STATS
-      SafOpaqueIds -> OpaqueIdDocumentsProvider.STATS
+      SafPathIds -> ProviderControl.pathIds
+      SafOpaqueIds -> ProviderControl.opaqueIds
       RawFiles -> null
     }
 }
@@ -68,7 +70,11 @@ class TestEnvironment(
     BadPathSymbolResolutionStrategy.ReplaceBadSymbols
 ) {
   val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
-  val fileManager = FileManager(context, badPathSymbolResolutionStrategy)
+  val fileManager = FileManager(
+    context,
+    badPathSymbolResolutionStrategy,
+    pathBasedDocumentIdAuthorities = PATH_BASED_AUTHORITIES
+  )
 
   /** Backing directory on disk, for asserting what actually happened. */
   val rootDir: File
@@ -78,7 +84,7 @@ class TestEnvironment(
 
   init {
     if (backend.isSaf) {
-      val provider = provider(backend.authority)
+      val provider = backend.provider!!
       provider.reset()
       rootDir = File(provider.rootDir, backend.treeRelativePath)
       rootDir.mkdirs()
@@ -121,12 +127,12 @@ class TestEnvironment(
     )
   }
 
-  fun stats(): FileBackedDocumentsProvider.Stats = checkNotNull(backend.stats) {
+  fun stats(): FileBackedDocumentsProvider.Stats = checkNotNull(backend.provider) {
     "Backend $backend has no provider stats"
-  }
+  }.stats()
 
   fun resetStats() {
-    backend.stats?.reset()
+    backend.provider?.resetStats()
   }
 
   /** Creates a file on disk directly (bypassing FSAF) with optional content. */
@@ -169,16 +175,9 @@ class TestEnvironment(
   companion object {
     const val BASE_DIR_NAME = "base"
 
-    fun provider(authority: String): FileBackedDocumentsProvider {
-      val context = InstrumentationRegistry.getInstrumentation().targetContext
-      val client = checkNotNull(context.contentResolver.acquireContentProviderClient(authority)) {
-        "No provider for $authority"
-      }
-
-      client.use { client ->
-        return client.localContentProvider as FileBackedDocumentsProvider
-      }
-    }
+    /** The real defaults plus the test provider that uses path-based ids */
+    val PATH_BASED_AUTHORITIES =
+      SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES + PathIdDocumentsProvider.AUTHORITY
 
     /** "a/b/c.txt" -> [Dir(a), Dir(b), File(c.txt)]. The last segment is a file iff it has a dot. */
     fun segments(path: String): List<Segment> {

@@ -4,6 +4,7 @@
     <application>
         <provider
             android:name="com.github.k1rakishou.fsaf.provider.PathIdDocumentsProvider"
+            android:process=":docs"
             android:authorities="com.github.k1rakishou.fsaf.test.pathdocs"
             android:exported="true"
             android:grantUriPermissions="true"
@@ -15,6 +16,7 @@
 
         <provider
             android:name="com.github.k1rakishou.fsaf.provider.OpaqueIdDocumentsProvider"
+            android:process=":docs"
             android:authorities="com.github.k1rakishou.fsaf.test.opaquedocs"
             android:exported="true"
             android:grantUriPermissions="true"

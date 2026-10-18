@@ -2,6 +2,8 @@ package com.github.k1rakishou.fsaf.provider
 
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.content.ContentResolver
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract.Document
@@ -22,10 +24,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * (the DocumentsProvider base class drops it).
  *
  * Subclasses decide how document ids map to files (path-based or opaque).
+ *
+ * The providers run in their own process (see the androidTest manifest) so that every call from
+ * the tests is a real binder IPC, like with real providers. Tests control them through
+ * [ContentResolver.call] (see [ProviderControl]).
  * */
 abstract class FileBackedDocumentsProvider : DocumentsProvider() {
 
-  val rootDir: File by lazy { File(context!!.filesDir, "provider_${javaClass.simpleName}") }
+  val rootDir: File by lazy { rootDirFor(context!!.filesDir, javaClass) }
 
   protected abstract fun docIdFor(file: File): String
 
@@ -36,6 +42,22 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   protected open fun onReset() {}
 
   override fun onCreate(): Boolean = true
+
+  override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+    when (method) {
+      METHOD_RESET -> {
+        reset()
+        return Bundle()
+      }
+      METHOD_GET_STATS -> return stats.toBundle()
+      METHOD_RESET_STATS -> {
+        stats.reset()
+        return Bundle()
+      }
+    }
+
+    return super.call(method, arg, extras)
+  }
 
   override fun queryRoots(projection: Array<out String>?): Cursor {
     val cursor = MatrixCursor(projection ?: DEFAULT_ROOT_PROJECTION)
@@ -209,6 +231,17 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
         createDocument.get() + deleteDocument.get()
     }
 
+    fun toBundle(): Bundle {
+      return Bundle().apply {
+        putInt("queryDocument", queryDocument.get())
+        putInt("queryChildDocuments", queryChildDocuments.get())
+        putInt("childRowsReturned", childRowsReturned.get())
+        putInt("openDocument", openDocument.get())
+        putInt("createDocument", createDocument.get())
+        putInt("deleteDocument", deleteDocument.get())
+      }
+    }
+
     fun reset() {
       queryDocument.set(0)
       queryChildDocuments.set(0)
@@ -229,6 +262,25 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   protected abstract val stats: Stats
 
   companion object {
+    const val METHOD_RESET = "fsaf_test_reset"
+    const val METHOD_GET_STATS = "fsaf_test_get_stats"
+    const val METHOD_RESET_STATS = "fsaf_test_reset_stats"
+
+    fun rootDirFor(filesDir: File, providerClass: Class<*>): File {
+      return File(filesDir, "provider_${providerClass.simpleName}")
+    }
+
+    fun statsFromBundle(bundle: Bundle): Stats {
+      return Stats().apply {
+        queryDocument.set(bundle.getInt("queryDocument"))
+        queryChildDocuments.set(bundle.getInt("queryChildDocuments"))
+        childRowsReturned.set(bundle.getInt("childRowsReturned"))
+        openDocument.set(bundle.getInt("openDocument"))
+        createDocument.set(bundle.getInt("createDocument"))
+        deleteDocument.set(bundle.getInt("deleteDocument"))
+      }
+    }
+
     private val DEFAULT_ROOT_PROJECTION = arrayOf(
       Root.COLUMN_ROOT_ID,
       Root.COLUMN_DOCUMENT_ID,

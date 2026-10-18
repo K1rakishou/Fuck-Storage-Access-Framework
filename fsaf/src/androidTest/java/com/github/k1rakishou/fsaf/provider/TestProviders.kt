@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicLong
  * This is what almost every real FSAF user deals with.
  * */
 class PathIdDocumentsProvider : FileBackedDocumentsProvider() {
-  override val stats: Stats get() = STATS
+  override val stats: Stats = Stats()
 
   override fun docIdFor(file: File): String {
     val relative = file.relativeTo(rootDir).path
@@ -30,7 +30,6 @@ class PathIdDocumentsProvider : FileBackedDocumentsProvider() {
     const val AUTHORITY = "com.github.k1rakishou.fsaf.test.pathdocs"
     const val ROOT_DOC_ID = "root:"
     private const val ROOT_PREFIX = "root:"
-    val STATS = Stats()
   }
 }
 
@@ -40,7 +39,7 @@ class PathIdDocumentsProvider : FileBackedDocumentsProvider() {
  * directories.
  * */
 class OpaqueIdDocumentsProvider : FileBackedDocumentsProvider() {
-  override val stats: Stats get() = STATS
+  override val stats: Stats = Stats()
 
   private val idToPath = ConcurrentHashMap<String, String>()
   private val pathToId = ConcurrentHashMap<String, String>()
@@ -78,6 +77,5 @@ class OpaqueIdDocumentsProvider : FileBackedDocumentsProvider() {
   companion object {
     const val AUTHORITY = "com.github.k1rakishou.fsaf.test.opaquedocs"
     const val ROOT_DOC_ID = "doc0"
-    val STATS = Stats()
   }
 }

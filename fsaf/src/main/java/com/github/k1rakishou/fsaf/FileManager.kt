@@ -6,7 +6,6 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.util.Log
-import androidx.documentfile.provider.DocumentFile
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.extensions.copyInto
 import com.github.k1rakishou.fsaf.extensions.extension
@@ -24,17 +23,27 @@ import java.io.*
 import java.util.*
 
 
+/**
+ * [pathBasedDocumentIdAuthorities] are the authorities of DocumentsProviders whose document ids are
+ * built from file paths (like ExternalStorageProvider's "primary:dir/file.txt"). For those, files
+ * deep inside a directory are looked up with a single query instead of listing every directory on
+ * the way, which is dramatically faster for large directories. Only add a provider here if its
+ * document ids really are "<parent id>/<name>", otherwise lookups will fail.
+ * */
 class FileManager(
   private val appContext: Context,
   private val badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy =
     BadPathSymbolResolutionStrategy.ReplaceBadSymbols,
-  private val directoryManager: DirectoryManager = DirectoryManager(appContext)
+  private val directoryManager: DirectoryManager = DirectoryManager(appContext),
+  private val pathBasedDocumentIdAuthorities: Set<String> =
+    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
 ) : BaseFileManager {
   private val managers = mutableMapOf<FileManagerId, BaseFileManager>()
   private val externalFileManager: BaseFileManager = ExternalFileManager(
     appContext,
     badPathSymbolResolutionStrategy,
-    directoryManager
+    directoryManager,
+    pathBasedDocumentIdAuthorities
   )
   private val rawFileManager: BaseFileManager = RawFileManager(
     badPathSymbolResolutionStrategy
@@ -97,7 +106,8 @@ class FileManager(
    * */
   @Synchronized
   fun fromUri(uri: Uri): ExternalFile? {
-    val documentFile = toDocumentFile(uri)
+    // Everything (existence, type, name, ...) is loaded with a single query
+    val documentFile = SAFHelper.queryDocument(appContext, uri)
       ?: return null
 
     return if (documentFile.isFile()) {
@@ -228,21 +238,27 @@ class FileManager(
           return null
         }
 
-        val treeDirectory = try {
-          DocumentFile.fromTreeUri(appContext, dirUri)
-        } catch (error: Throwable) {
-          Log.e(TAG, "Error while trying to create TreeDocumentFile, dirUri = ${baseDir.dirPath()}")
-          return null
-        }
-
+        // Existence, type and the virtual flag all come from this single query
+        val treeDirectory = SAFHelper.queryDocument(appContext, dirUri)
         if (treeDirectory == null) {
+          Log.e(TAG, "Base directory ${clazz} with path ${baseDir.dirPath()} does not exist!")
           return null
         }
 
-        ExternalFile(
+        if (!treeDirectory.isDirectory()) {
+          Log.e(TAG, "Base directory ${clazz} with path ${baseDir.dirPath()} is not a directory!")
+          return null
+        }
+
+        if (treeDirectory.isVirtual()) {
+          Log.e(TAG, "Base directory ${clazz} with path ${baseDir.dirPath()} is a virtual file!")
+          return null
+        }
+
+        return ExternalFile(
           appContext,
           badPathSymbolResolutionStrategy,
-          Root.DirRoot(CachingDocumentFile(appContext, treeDirectory))
+          Root.DirRoot(treeDirectory)
         )
       }
       BaseDirectory.ActiveBaseDirType.JavaFileBaseDir -> {
@@ -269,13 +285,6 @@ class FileManager(
     if (!isDirectory(resultFile)) {
       Log.e(TAG, "Base directory ${clazz} with path ${resultFile.getFullPath()} is not a directory!")
       return null
-    }
-
-    if (resultFile is ExternalFile) {
-      if (resultFile.getFileRoot<CachingDocumentFile>().holder.isVirtual()) {
-        Log.e(TAG, "Base directory ${clazz} with path ${resultFile.getFullPath()} is a virtual file!")
-        return null
-      }
     }
 
     return resultFile
@@ -817,7 +826,8 @@ class FileManager(
       appContext,
       badPathSymbolResolutionStrategy,
       directoryManager,
-      fastFileSearchTree
+      fastFileSearchTree,
+      pathBasedDocumentIdAuthorities
     )
   }
 
@@ -999,60 +1009,6 @@ class FileManager(
     }
 
     return spliterator(documentId)
-  }
-
-  private fun toDocumentFile(uri: Uri): CachingDocumentFile? {
-    try {
-      val file = try {
-        val docTreeFile = DocumentFile.fromTreeUri(appContext, uri)
-
-        // FIXME: Damn this is hacky as fuck and I don't even know whether it works 100% or not
-        if (docTreeFile != null && isBogusTreeUri(uri, docTreeFile.uri)) {
-          DocumentFile.fromSingleUri(appContext, uri)
-        } else {
-          docTreeFile
-        }
-
-      } catch (ignored: IllegalArgumentException) {
-        DocumentFile.fromSingleUri(appContext, uri)
-      }
-
-      if (file == null) {
-        Log.e(TAG, "Couldn't convert uri ${uri} into a DocumentFile")
-        return null
-      }
-
-      if (!file.exists()) {
-        return null
-      }
-
-      return CachingDocumentFile(appContext, file)
-    } catch (e: IllegalArgumentException) {
-      Log.e(TAG, "Provided uri is neither a treeUri nor singleUri, uri = $uri")
-      return null
-    }
-  }
-
-  /**
-   * When we try to pass a bogus uri to DocumentFile.fromTreeUri it will return us the base tree uri.
-   * This means that it cannot be used as a tree uri so we need to use DocumentFile.fromSingleUri
-   * instead.
-   * */
-  private fun isBogusTreeUri(uri: Uri, docTreeUri: Uri): Boolean {
-    if (uri.toString() == docTreeUri.toString()) {
-      return false
-    }
-
-    val docUri = try {
-      DocumentsContract.buildDocumentUriUsingTree(
-        uri,
-        DocumentsContract.getDocumentId(uri)
-      )
-    } catch (ignored: Throwable) {
-      return false
-    }
-
-    return docUri.toString() == docTreeUri.toString()
   }
 
   companion object {
