@@ -90,21 +90,58 @@ class PathComparisonTest {
     )
 
     check(
+      "external raw through /sdcard vs SAF primary:Download/a.txt",
+      true,
+      fm.areTheSame(fm.fromRawFile(File("/sdcard/Download/a.txt")), saf("primary:Download", "a.txt"))
+    )
+    check(
+      "external raw /…/Documents/a.txt vs SAF home:a.txt (the Documents root)",
+      true,
+      fm.areTheSame(fm.fromRawFile(File(externalStorage, "Documents/a.txt")), saf("home:", "a.txt"))
+    )
+    check(
+      "internal raw dir is not parent of a SAF file",
+      false,
+      fm.isChildOfDirectory(raw(internalDir), saf(lookalikeParent, "a.txt"))
+    )
+    check(
       "external raw vs a different provider's \"primary:Download/a.txt\"",
       false,
       fm.areTheSame(fm.fromRawFile(File(download, "a.txt")), saf("primary:Download", "a.txt", "com.example.other.documents"))
     )
 
     // --- SAF vs SAF through the test providers (real directories, isChildOfDirectory queries) ---
-    for (backend in listOf(Backend.SafPathIds, Backend.SafOpaqueIds)) {
+    for ((backend, findPathSupported) in listOf(
+      Backend.SafPathIds to true,
+      Backend.SafOpaqueIds to true,
+      Backend.SafOpaqueIds to false
+    )) {
+      val name = "$backend" + if (findPathSupported) "" else " (no findDocumentPath)"
       val env = TestEnvironment(backend)
-      env.createOnDisk("a/b.txt", "b")
+      backend.provider!!.setFindPathSupported(findPathSupported)
+      env.createOnDisk("a/b/c.txt", "c")
+      env.createOnDisk("a2/d.txt", "d")
       val dir = env.baseDir.clone(TestEnvironment.segments("a"))
-      val file = env.baseDir.clone(TestEnvironment.segments("a/b.txt"))
+      val file = env.baseDir.clone(TestEnvironment.segments("a/b/c.txt"))
+      val flatDir = fm.flattenSegments(dir)!!
+      val flatFile = fm.flattenSegments(file)!!
 
-      check("$backend: child (segments)", true, fm.isChildOfDirectory(dir, file))
-      check("$backend: child (flattened)", true, fm.isChildOfDirectory(fm.flattenSegments(dir)!!, fm.flattenSegments(file)!!))
-      check("$backend: not a child", false, fm.isChildOfDirectory(fm.flattenSegments(dir)!!, env.baseDir))
+      check("$name: deep child (segments)", true, fm.isChildOfDirectory(dir, file))
+      check("$name: deep child (flattened)", true, fm.isChildOfDirectory(flatDir, flatFile))
+      check("$name: dir is not its own child", false, fm.isChildOfDirectory(flatDir, flatDir))
+      check("$name: parent is not a child", false, fm.isChildOfDirectory(flatDir, env.baseDir))
+      check(
+        "$name: file in a sibling is not a child",
+        false,
+        fm.isChildOfDirectory(flatDir, fm.flattenSegments(env.baseDir.clone(TestEnvironment.segments("a2/d.txt")))!!)
+      )
+
+      if (backend == Backend.SafOpaqueIds && findPathSupported) {
+        // Answered by the provider in one call, no searching
+        env.resetStats()
+        fm.isChildOfDirectory(flatDir, flatFile)
+        check("$name: no listing needed", true, env.stats().queryChildDocuments.get() == 0)
+      }
     }
 
     if (wrong.isNotEmpty()) {

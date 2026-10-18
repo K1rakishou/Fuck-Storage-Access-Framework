@@ -38,6 +38,11 @@ class ProviderControl(
     call(FileBackedDocumentsProvider.METHOD_SET_READ_ONLY, readOnly.toString())
   }
 
+  /** Whether the provider supports findDocumentPath(), see [FileBackedDocumentsProvider] */
+  fun setFindPathSupported(supported: Boolean) {
+    call(FileBackedDocumentsProvider.METHOD_SET_FIND_PATH_SUPPORTED, supported.toString())
+  }
+
   private fun call(method: String, arg: String? = null) = checkNotNull(context.contentResolver.call(authority, method, arg, null)) {
     "Provider $authority returned null for $method"
   }

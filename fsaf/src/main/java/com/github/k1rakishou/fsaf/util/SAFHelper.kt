@@ -394,7 +394,7 @@ object SAFHelper {
    * Uri of the document [documentId] inside [parentUri], in the same form as [parentUri] (inside the
    * same tree, or a plain document uri when [parentUri] has no tree).
    * */
-  private fun childDocumentUri(parentUri: Uri, documentId: String): Uri {
+  internal fun childDocumentUri(parentUri: Uri, documentId: String): Uri {
     if (!isTreeUri(parentUri)) {
       return DocumentsContract.buildDocumentUri(parentUri.authority, documentId)
     }

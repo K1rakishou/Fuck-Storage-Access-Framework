@@ -6,6 +6,7 @@ import android.content.ContentResolver
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
@@ -56,6 +57,10 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   @Volatile
   private var readOnly = false
 
+  /** findDocumentPath() is optional for providers, tests can turn it off */
+  @Volatile
+  private var findPathSupported = true
+
   override fun onCreate(): Boolean = true
 
   override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
@@ -77,6 +82,10 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
         readOnly = arg.toBoolean()
         return Bundle()
       }
+      METHOD_SET_FIND_PATH_SUPPORTED -> {
+        findPathSupported = arg.toBoolean()
+        return Bundle()
+      }
     }
 
     return super.call(method, arg, extras)
@@ -85,7 +94,7 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   override fun queryRoots(projection: Array<out String>?): Cursor {
     val cursor = MatrixCursor(projection ?: DEFAULT_ROOT_PROJECTION)
     cursor.newRow()
-      .add(Root.COLUMN_ROOT_ID, "root")
+      .add(Root.COLUMN_ROOT_ID, ROOT_ID)
       .add(Root.COLUMN_DOCUMENT_ID, docIdFor(rootDir))
       .add(Root.COLUMN_TITLE, javaClass.simpleName)
       .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD)
@@ -179,6 +188,32 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
     }
   }
 
+  override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
+    if (!findPathSupported) {
+      throw UnsupportedOperationException("findDocumentPath not supported")
+    }
+
+    val top = if (parentDocumentId != null) fileFor(parentDocumentId) else rootDir
+
+    // From the child up to top, then reversed
+    val ids = mutableListOf<String>()
+    var current: File? = fileFor(childDocumentId)
+    while (current != null) {
+      ids += docIdFor(current)
+      if (current.absolutePath == top.absolutePath) {
+        break
+      }
+
+      current = current.parentFile
+    }
+
+    if (current == null) {
+      throw FileNotFoundException("$childDocumentId is not inside $parentDocumentId")
+    }
+
+    return DocumentsContract.Path(if (parentDocumentId == null) ROOT_ID else null, ids.reversed())
+  }
+
   override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
     return try {
       val parentPath = fileFor(parentDocumentId).canonicalPath
@@ -198,6 +233,7 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
   fun reset() {
     listingDelayMs = 0L
     readOnly = false
+    findPathSupported = true
     rootDir.deleteRecursively()
     rootDir.mkdirs()
     onReset()
@@ -300,6 +336,8 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
     const val METHOD_RESET_STATS = "fsaf_test_reset_stats"
     const val METHOD_SET_LISTING_DELAY = "fsaf_test_set_listing_delay"
     const val METHOD_SET_READ_ONLY = "fsaf_test_set_read_only"
+    const val METHOD_SET_FIND_PATH_SUPPORTED = "fsaf_test_set_find_path_supported"
+    private const val ROOT_ID = "root"
 
     fun rootDirFor(filesDir: File, providerClass: Class<*>): File {
       return File(filesDir, "provider_${providerClass.simpleName}")

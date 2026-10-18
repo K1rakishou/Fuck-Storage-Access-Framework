@@ -2,6 +2,7 @@ package com.github.k1rakishou.fsaf.manager
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.util.Log
@@ -16,10 +17,12 @@ import com.github.k1rakishou.fsaf.file.*
 import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 import com.github.k1rakishou.fsaf.util.CreateLocks
 import com.github.k1rakishou.fsaf.util.SAFHelper
+import com.github.k1rakishou.fsaf.util.StorageLocations
 import java.io.FileDescriptor
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.ArrayDeque
 
 /**
  * Provide an API to work with SAF files.
@@ -426,6 +429,87 @@ open class ExternalFileManager(
    * Looks the file up on the provider with fresh info (one query for path-based providers, one
    * directory listing per segment otherwise). Returns null if it does not exist.
    * */
+  /**
+   * True if [file] is strictly inside [dir] (anywhere below it). For path-based document ids this is
+   * decided from the ids alone. For opaque ids the provider is asked for [file]'s path
+   * (DocumentsContract.findDocumentPath), and if it can't tell, [dir] is searched.
+   * */
+  internal fun isInside(dir: ExternalFile, file: ExternalFile): Boolean {
+    val authority = dir.getUri().authority
+    if (authority != file.getUri().authority) {
+      return false
+    }
+
+    if (authority in pathBasedDocumentIdAuthorities) {
+      val dirLocation = StorageLocations.ofPathDocumentId(SAFHelper.documentIdOf(dir.getUri()))
+      val fileLocation = StorageLocations.ofPathDocumentId(SAFHelper.documentIdOf(file.getUri()))
+
+      if (dirLocation != null && fileLocation != null) {
+        return fileLocation.isInside(dirLocation)
+      }
+    }
+
+    // Opaque ids: the segments have to be resolved to real documents first
+    val dirUri = resolvedUri(dir)
+      ?: return false
+    val fileUri = resolvedUri(file)
+      ?: return false
+
+    val dirId = SAFHelper.documentIdOf(dirUri)
+    val fileId = SAFHelper.documentIdOf(fileUri)
+    if (dirId == fileId) {
+      return false
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      try {
+        // Asked through dir's tree, so the path starts at that tree's root
+        val path = DocumentsContract.findDocumentPath(
+          appContext.contentResolver,
+          SAFHelper.childDocumentUri(dirUri, fileId)
+        )
+
+        if (path != null) {
+          return dirId in path.path.dropLast(1)
+        }
+      } catch (error: Exception) {
+        // Optional for providers (UnsupportedOperationException), or file is outside dir's tree
+        // (SecurityException). Searching dir below gives the answer either way.
+        Log.d(TAG, "isInside() findDocumentPath failed, uri = $fileUri, error = ${error.message}")
+      }
+    }
+
+    return containsDocument(dirUri, fileId)
+  }
+
+  private fun resolvedUri(file: ExternalFile): Uri? {
+    if (file.getFileSegments().isEmpty()) {
+      return file.getFileRoot<CachingDocumentFile>().holder.uri()
+    }
+
+    return resolve(file)?.uri()
+  }
+
+  /** Searches every directory below [dirUri] for [documentId]. One listing per directory. */
+  private fun containsDocument(dirUri: Uri, documentId: String): Boolean {
+    val queue = ArrayDeque<Uri>()
+    queue.add(dirUri)
+
+    while (queue.isNotEmpty()) {
+      for (child in SAFHelper.listFilesFast(appContext, queue.poll()!!, false)) {
+        if (SAFHelper.documentIdOf(child.uri()) == documentId) {
+          return true
+        }
+
+        if (child.isDirectory()) {
+          queue.add(child.uri())
+        }
+      }
+    }
+
+    return false
+  }
+
   private fun toDocumentFile(newUri: Uri, segment: Segment): DocumentFile? {
     // fromTreeUri() only works for uris inside a tree, a directory may also be a plain document
     return if (segment.isFileName || !SAFHelper.isTreeUri(newUri)) {

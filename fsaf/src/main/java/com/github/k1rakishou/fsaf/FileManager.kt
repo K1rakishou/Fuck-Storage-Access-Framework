@@ -2,9 +2,7 @@ package com.github.k1rakishou.fsaf
 
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import android.os.ParcelFileDescriptor
-import android.provider.DocumentsContract
 import android.util.Log
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.extensions.copyInto
@@ -18,6 +16,8 @@ import com.github.k1rakishou.fsaf.manager.SnapshotFileManager
 import com.github.k1rakishou.fsaf.manager.base_directory.BaseDirectory
 import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 import com.github.k1rakishou.fsaf.util.SAFHelper
+import com.github.k1rakishou.fsaf.util.StorageLocation
+import com.github.k1rakishou.fsaf.util.StorageLocations
 import java.io.*
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
@@ -798,69 +798,38 @@ class FileManager(
   fun isChildOfDirectory(dir: AbstractFile, file: AbstractFile): Boolean {
     require(isDirectory(dir)) { "dir must be a directory!" }
 
-    if (areTheSame(dir, file)) {
-      return false
-    }
-
     if (dir is RawFile && file is RawFile) {
-      val dirFullPath = dir.getFullPath()
-      val fileFullPath = file.getFullPath()
+      val dirSegments = dir.getFullPath().splitIntoSegments()
+      val fileSegments = file.getFullPath().splitIntoSegments()
 
-      val dirSegments = dirFullPath.splitIntoSegments()
-      val fileSegments = fileFullPath.splitIntoSegments()
-
-      return compareSegments(dirFullPath, dirSegments, fileFullPath, fileSegments)
-    } else {
-
-      val (dirSegmentsPath, dirStorageId) = extractSegmentsPathAndStorageId(dir)
-      val (fileSegmentsPath, fileStorageId) = extractSegmentsPathAndStorageId(file)
-
-      if (dirStorageId != fileStorageId) {
-        return false
-      }
-
-      val dirSegments = dirSegmentsPath.splitIntoSegments()
-      val fileSegments = fileSegmentsPath.splitIntoSegments()
-
-      return compareSegments(dirSegmentsPath, dirSegments, fileSegmentsPath, fileSegments)
+      return fileSegments.size > dirSegments.size &&
+        fileSegments.subList(0, dirSegments.size) == dirSegments
     }
-  }
 
-  private fun compareSegments(
-    dirFullPath: String,
-    dirSegments: List<String>,
-    fileFullPath: String,
-    fileSegments: List<String>
-  ): Boolean {
-    when {
-      // false
-      // dir = "Kuroba-dev/files/files2"
-      // file = "Kuroba-dev/test123.txt"
-      fileSegments.size < dirSegments.size -> return false
+    if (dir is ExternalFile && file is ExternalFile) {
+      val manager = managers[ExternalFile.FILE_MANAGER_ID] as? ExternalFileManager
+        ?: return false
 
-      // false
-      // dir = "Kuroba-dev/files"
-      // file = "Kuroba-dev/files_new"
-
-      // false
-      // dir = "Kuroba-dev/files/files2"
-      // file = "Kuroba-dev/files/test123.txt"
-
-      // dir = "Kuroba-dev/files"
-      // file = "Kuroba-dev/files"
-      fileSegments.size == dirSegments.size -> return false
-
-      // true
-      // dir = "/storage/emulated/0/Kuroba-dev/files/files2"
-      // file = "/storage/emulated/0/Kuroba-dev/files/files2/test123.txt"
-      else -> return fileFullPath.startsWith(dirFullPath)
+      return manager.isInside(dir, file)
     }
+
+    // A raw file and a SAF document: only comparable on ExternalStorageProvider's storage volumes
+    val dirLocation = storageLocationOf(dir)
+      ?: return false
+    val fileLocation = storageLocationOf(file)
+      ?: return false
+
+    return fileLocation.isInside(dirLocation)
   }
 
   /**
    * A handy method that returns true if the two [AbstractFile]s point to the same file or directory
    * even when they are backed by the different file API (e.g. file1 is a RawFile and file2 is an
    * ExternalFile).
+   *
+   * A raw file and a SAF document can only be the same when the document is ExternalStorageProvider's
+   * and the raw file is on one of its storage volumes (primary storage or an SD card). Raw files in
+   * internal storage (e.g. `Context.filesDir`) are never the same as a SAF document.
    *
    * Does not check whether either of the input files exist!
    * */
@@ -874,78 +843,34 @@ class FileManager(
       return file1.getFullPath() == file2.getFullPath()
     }
 
-    if (getName(file1) != getName(file2)) {
-      // Names differ
-      return false
-    }
+    val location1 = storageLocationOf(file1)
+      ?: return false
+    val location2 = storageLocationOf(file2)
+      ?: return false
 
-    val (segmentsPath1, storageId1) = extractSegmentsPathAndStorageId(file1)
-    val (segmentsPath2, storageId2) = extractSegmentsPathAndStorageId(file2)
-
-    return storageId1 == storageId2 && segmentsPath1 == segmentsPath2
-  }
-
-  private fun extractSegmentsPathAndStorageId(
-    file: AbstractFile
-  ): Pair<String, String> {
-
-    /**
-     * !!! Experimental !!!
-     * */
-    // FIXME: this won't work on Android 10
-    // TODO: what if a file is located in the internal storage? (appContext.filesDir)
-    val externalStoragePath = Environment.getExternalStorageDirectory().absolutePath
-
-    val segmentsPath = when (file) {
-      is RawFile -> file.getFullPath()
-        .removePrefix(externalStoragePath)
-        .splitIntoSegments()
-        .joinToString(separator = "/")
-      is ExternalFile -> splitDocumentId(file) { documentId ->
-        val indexOfColon = documentId.indexOf(':')
-        return@splitDocumentId documentId.substring(indexOfColon + 1)
-      }
-      else -> throw NotImplementedError("Not implemented for ${file::class.java}")
-    }
-
-    val storageId1 = splitDocumentId(file) { documentId ->
-      val indexOfColon = documentId.indexOf(':')
-      return@splitDocumentId documentId.substring(0, indexOfColon)
-    }
-
-    return Pair(segmentsPath, storageId1)
+    return location1 == location2
   }
 
   /**
-   * !!! Experimental !!!
+   * Location in ExternalStorageProvider terms of a raw file or an ExternalStorageProvider document,
+   * null for anything else (e.g. internal storage, other providers).
    * */
-  private fun splitDocumentId(file: AbstractFile, spliterator: (String) -> String): String {
-    if (file is RawFile) {
-      // RawFiles have primary storage since they can't access sd-card
-      return PRIMARY_STORAGE
+  private fun storageLocationOf(file: AbstractFile): StorageLocation? {
+    return when (file) {
+      is RawFile -> StorageLocations.ofRawPath(file.getFullPath())
+      is ExternalFile -> {
+        val uri = file.getUri()
+        if (uri.authority != StorageLocations.EXTERNAL_STORAGE_AUTHORITY) {
+          return null
+        }
+
+        StorageLocations.ofExternalStorageDocument(SAFHelper.documentIdOf(uri))
+      }
+      else -> null
     }
-
-    val uri = Uri.parse(file.getFullPath())
-
-    // This will returns us a string like "primary:dir1/dir2 .. etc", we need to remove the
-    // "primary:" prefix
-    val documentId = DocumentsContract.getDocumentId(uri)
-
-    val colonsCount = documentId.count { ch -> ch == ':' }
-    if (colonsCount == 0) {
-      return documentId.splitIntoSegments().joinToString(separator = "/")
-    }
-
-    if (colonsCount > 1) {
-      Log.e(TAG, "Dunno how to parse documentId = (${documentId}), colonsCount > 1 (${colonsCount})")
-      return ""
-    }
-
-    return spliterator(documentId)
   }
 
   companion object {
     private const val TAG = "FileManager"
-    private const val PRIMARY_STORAGE = "primary"
   }
 }
