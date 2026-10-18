@@ -834,13 +834,17 @@ class FileManager(
    * Does not check whether either of the input files exist!
    * */
   fun areTheSame(file1: AbstractFile, file2: AbstractFile): Boolean {
-    // Same kind of file: comparing the paths is enough (and doesn't need any IPC)
+    // Raw files: comparing the paths is enough. SAF files: only asks the provider when the document
+    // ids alone can't tell (opaque ids and files with segments).
     if (file1 is RawFile && file2 is RawFile) {
       return file1.getFullPath() == file2.getFullPath()
     }
 
     if (file1 is ExternalFile && file2 is ExternalFile) {
-      return file1.getFullPath() == file2.getFullPath()
+      val manager = managers[ExternalFile.FILE_MANAGER_ID] as? ExternalFileManager
+        ?: return file1 == file2
+
+      return manager.isSameDocument(file1, file2)
     }
 
     val location1 = storageLocationOf(file1)

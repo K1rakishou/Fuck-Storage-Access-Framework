@@ -115,20 +115,24 @@ abstract class AbstractFile(
       return false
     }
 
-    // Two AbstractFiles can be the same only if they are of the same child class.
-    // This also doesn't check where the two AbstractFiles point to the same file or directory
+    // Two AbstractFiles can be the same only if they are of the same child class. Never asks the
+    // provider, see ExternalFile.documentKey (FileManager.areTheSame() does a full check).
     return when {
       this is RawFile && other is RawFile -> {
         other.getFullPath() == this.getFullPath()
       }
       this is ExternalFile && other is ExternalFile -> {
-        other.getFullPath() == this.getFullPath()
+        other.documentKey == this.documentKey
       }
       else -> false
     }
   }
 
   override fun hashCode(): Int {
+    if (this is ExternalFile) {
+      return documentKey.hashCode()
+    }
+
     return getFullPath().hashCode()
   }
 

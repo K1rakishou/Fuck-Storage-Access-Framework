@@ -431,6 +431,20 @@ object SAFHelper {
   }
 
   /**
+   * Same id written the same way: "primary:/a//b/" -> "primary:a/b", "doc0/a" -> "doc0/a". Only
+   * the part after the first ':' is touched, as a path.
+   * */
+  internal fun normalizeDocumentId(documentId: String): String {
+    val pathStart = documentId.indexOf(':') + 1
+    val path = documentId.substring(pathStart)
+      .split('/')
+      .filter { segment -> segment.isNotEmpty() }
+      .joinToString(separator = "/")
+
+    return documentId.substring(0, pathStart) + path
+  }
+
+  /**
    * "primary:" + [a, b] -> "primary:a/b"
    * "primary:Download" + [a, b] -> "primary:Download/a/b"
    * */

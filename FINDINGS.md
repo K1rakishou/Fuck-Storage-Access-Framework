@@ -69,7 +69,7 @@ a 2-second SAF listing doesn't block other calls on the same `FileManager`.
 | [x] B18 | Low | `FileManager.copyDirectoryWithContent()` | The "Destination directory does not exist" log prints `sourceDir`'s path. |
 | [x] B19 | Low | `ExternalFileManager.create()`, `RawFileManager.create()` | `create(file)` on a file obtained from `fromUri()`/`fromRawFile()` (`FileRoot`, no segments) hits `check(root !is FileRoot)` and throws, even though "create an existing file" should just return it. The check should run after the empty-segments shortcut. |
 | [x] B20 | Low | `ExternalFileManager.listFiles()`, `RawFileManager.listFiles()` | *Fixed: `listFiles()` (plain, raw and snapshot) wraps files in `Root.FileRoot`, and `clone()` with segments now throws `IllegalStateException` for a file root (it only checked file-name segments before, so this alone wouldn't have helped). `listFiles()`/`findFile()` of a file return empty/null, like `java.io.File.listFiles()`, for every file (before: empty for listed files, `IllegalStateException` for files from `create()`/`fromRawFile()`). `B20_listedFile_isAFile`.* `listFiles()` wraps files in `Root.DirRoot`, so you can `clone()` a listed *file* and append segments to it without error. |
-| [ ] B21 | Low | `AbstractFile.equals()` / `hashCode()`, `ExternalFile.getFullPath()` | For SAF files, equality compares URI strings, and the same file has different strings depending on how it was reached: `baseDir.clone(segments)` gives `<root doc uri>%2Fa%2Fb.txt`, while `create()`/`findFile()` give the provider's real document URI (`root%3Aa%2Fb.txt`, or `doc42` for opaque-ID providers). So `create(base, segs) != base.clone(segs)` and they can't be used as the same map key. Fix: flatten (resolve to the real document URI) before comparing, or document that equality is representation-based. |
+| [x] B21 | Low | `AbstractFile.equals()` / `hashCode()`, `ExternalFile.getFullPath()` | *Fixed: `equals()`/`hashCode()` of SAF files compare authority + normalized document ID (`ExternalFile.documentKey`) with no IPC. The same document reached through different trees is equal now, and so are the volume-root form (`root:` + `/a`) and the provider's `root:a`. For opaque IDs, `base.clone(segments)` still isn't `equals()` to the resolved file (that can't be known without asking the provider, documented on `documentKey`). `FileManager.areTheSame()` does the full check: it resolves segments only when the IDs alone can't tell (opaque IDs, different starting directories, or names that differ only in case). `EqualityTest` and `VolumeRootTreeTest.B21_…` failed on the old code.* For SAF files, equality compares URI strings, and the same file has different strings depending on how it was reached: `baseDir.clone(segments)` gives `<root doc uri>%2Fa%2Fb.txt`, while `create()`/`findFile()` give the provider's real document URI (`root%3Aa%2Fb.txt`, or `doc42` for opaque-ID providers). So `create(base, segs) != base.clone(segs)` and they can't be used as the same map key. Fix: flatten (resolve to the real document URI) before comparing, or document that equality is representation-based. |
 | [x] B22 | High | `FileManager.copyDirectoryWithContent()` | Works out each file's relative path by stripping `sourceDir.getFullPath()` off the file's URI string. Listed files carry the provider's real document URIs, so this only works when `sourceDir` happens to have the same string form (see B21). With an unflattened SAF `sourceDir` (`base.clone("src")`), or any opaque-ID provider, nothing gets stripped and the whole URI is recreated as nested junk dirs under the destination, **while the method returns `true`**. Fixing P4 (recursive copy) removes the string logic entirely. |
 | [x] B23 | High | `SnapshotFileManager`, `FileManager.createSnapshot()` | *Fixed: the snapshot is now keyed by names relative to its root, and files returned by the snapshot are resolved through a URI→key map.* Snapshot tree keys are URI strings split into segments, and lookups use `file.getFullPath()`. That only matches when the segment form equals the real document URI form: never for opaque-ID providers (Downloads, cloud), and not for path-ID providers when the tree is a **volume root** (`primary:` + `%2Fa` ≠ `primary:a`). In those cases `exists()`/`findFile()` on a snapshot always return false/null. Fix: key the tree by names relative to the snapshot root. |
 | [x] B24 | Medium | `FileManager.createSnapshot()`, `FileManager.insertAbstractFileIntoTree()` | The snapshot is built from `dir`'s root holder URI, ignoring its segments. `createSnapshot(baseDir.clone("sub"))` snapshots `baseDir` instead of `sub`. The snapshot root itself was also never inserted into the tree, so `snapshot.exists(root)` was `false` and `snapshot.deleteContent(root)` returned `true` without deleting anything (that's what kept B5's test failing after its first fix). |
@@ -168,6 +168,9 @@ always-fresh.
 - Files returned by `listFiles()` are file handles now (B20): `clone(segments)` on them throws
   `IllegalStateException`, as it already did for file-name segments. `listFiles()`/`findFile()`
   of any file return an empty list/null instead of throwing.
+- `equals()`/`hashCode()` of SAF files compare the document (authority + document ID) instead of
+  the URI string (B21): the same document reached through different trees is equal now.
+  `areTheSame()` of two SAF files may query the provider for opaque-ID providers.
 - Behaviour: `exists()`, length, last-modified and permissions of SAF files are always fresh
   (no stale cached values, B4). `copyDirectoryWithContent()` progress counts files and
   directories, and reaches total/total. `findFile()` prefers exact-case matches.
@@ -221,6 +224,7 @@ After B27: **196/196 passing**, 3 runs in a row (+ `InvalidFileNamesTest`).
 After B1, B14, B28, P10 and P11: **211/211 passing**, 3 runs in a row (+ `PlainDocumentUriTest`, `BaseDirectoryTest`). New tests were checked to fail on the old code.
 After B29: **212/212 passing**, 3 runs in a row (+ `PathComparisonTest`, which had 5 wrong answers on the old code).
 After T6 and B20: **215/215 passing**, 3 runs in a row.
+After B21: **222/222 passing**, 3 runs in a row (+ `EqualityTest`).
 Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |
@@ -271,6 +275,5 @@ file in one query, and a missing file throws `IllegalArgumentException`, which
 `SAFHelper.queryDocument()` treats as "doesn't exist".
 
 B15, B16 and B18 (fixed)
-have no tests: B15/B16 need an Activity, and B18 is a log message. B21 still needs
-tests, best added alongside each fix. Tests added with fixes (B11, B12, B24,
+have no tests: B15/B16 need an Activity, and B18 is a log message. Tests added with fixes (B11, B12, B24,
 `snapshot_rootExists`) were checked to fail on the old code.

@@ -480,6 +480,52 @@ open class ExternalFileManager(
     return containsDocument(dirUri, fileId)
   }
 
+  /**
+   * True if [a] and [b] are the same document. Without IPC when their keys match or ids are
+   * path-based, otherwise files with segments are resolved first.
+   * */
+  internal fun isSameDocument(a: ExternalFile, b: ExternalFile): Boolean {
+    if (a.documentKey == b.documentKey) {
+      return true
+    }
+
+    val authority = a.getUri().authority
+    if (authority != b.getUri().authority) {
+      return false
+    }
+
+    // Path-based ids are built from the names, so different keys are different documents. The
+    // same goes for two already resolved files.
+    if (authority in pathBasedDocumentIdAuthorities) {
+      return false
+    }
+
+    if (a.getFileSegments().isEmpty() && b.getFileSegments().isEmpty()) {
+      return false
+    }
+
+    // From the same directory, different names lead to different documents. Only names that differ
+    // in case alone may be the same document (case-insensitive providers), those are resolved.
+    if (a.rootDocumentKey == b.rootDocumentKey) {
+      val namesA = a.getFileSegments().map { segment -> segment.name }
+      val namesB = b.getFileSegments().map { segment -> segment.name }
+
+      val differOnlyInCase = namesA.size == namesB.size &&
+        namesA.zip(namesB).all { (nameA, nameB) -> nameA.equals(nameB, ignoreCase = true) }
+
+      if (!differOnlyInCase) {
+        return false
+      }
+    }
+
+    val uriA = resolvedUri(a)
+      ?: return false
+    val uriB = resolvedUri(b)
+      ?: return false
+
+    return SAFHelper.documentIdOf(uriA) == SAFHelper.documentIdOf(uriB)
+  }
+
   private fun resolvedUri(file: ExternalFile): Uri? {
     if (file.getFileSegments().isEmpty()) {
       return file.getFileRoot<CachingDocumentFile>().holder.uri()

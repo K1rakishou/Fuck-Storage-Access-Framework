@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.util.FSAFUtils
+import com.github.k1rakishou.fsaf.util.SAFHelper
 
 class ExternalFile(
   private val appContext: Context,
@@ -46,6 +47,29 @@ class ExternalFile(
     }
 
     return Uri.parse(resultPath)
+  }
+
+  /**
+   * Identifies the document itself: authority + document id, whichever uri form or tree it was
+   * reached through. Used by [equals] and [hashCode], so it must not talk to the provider. For
+   * opaque document ids a file with segments has a different key than the resolved file (only
+   * FileManager.areTheSame() can tell those are the same).
+   * */
+  internal val documentKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) { keyOf(getUri()) }
+
+  /** [documentKey] of the root, without the segments */
+  @Suppress("UNCHECKED_CAST")
+  internal val rootDocumentKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    keyOf((root as Root<CachingDocumentFile>).holder.uri())
+  }
+
+  private fun keyOf(uri: Uri): String {
+    return try {
+      uri.authority + "/" + SAFHelper.normalizeDocumentId(SAFHelper.documentIdOf(uri))
+    } catch (error: IllegalArgumentException) {
+      // Not a document uri, nothing better than the uri itself
+      uri.toString()
+    }
   }
 
   @Suppress("UNCHECKED_CAST")
