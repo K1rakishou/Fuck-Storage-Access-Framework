@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.github.k1rakishou.fsaf
 
 import android.net.Uri
@@ -9,7 +11,6 @@ import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.file.AbstractFile
 import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.FileSegment
-import com.github.k1rakishou.fsaf.file.RawFile
 import com.github.k1rakishou.fsaf.file.Root
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Test

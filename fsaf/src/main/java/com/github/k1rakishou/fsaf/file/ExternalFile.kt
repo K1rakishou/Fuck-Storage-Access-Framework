@@ -58,9 +58,8 @@ class ExternalFile(
   internal val documentKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) { keyOf(getUri()) }
 
   /** [documentKey] of the root, without the segments */
-  @Suppress("UNCHECKED_CAST")
   internal val rootDocumentKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
-    keyOf((root as Root<CachingDocumentFile>).holder.uri())
+    keyOf(getFileRoot<CachingDocumentFile>().holder.uri())
   }
 
   private fun keyOf(uri: Uri): String {

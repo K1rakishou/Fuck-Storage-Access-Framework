@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.github.k1rakishou.fsaf
 
 import android.provider.DocumentsContract
@@ -43,12 +45,16 @@ class InvalidFileNamesTest(private val backend: Backend) {
       val segments = listOf(DirectorySegment("dir"), FileSegment(name))
 
       if (rejects) {
-        val error = assertThrows(InvalidFileNameException::class.java) { fm.create(env.baseDir, segments) }
-        assertEquals(name, error.fileName)
+        val error = fm.createOrError(env.baseDir, segments).exceptionOrNull()
+        assertTrue("'$name': $error", error is FsafException.InvalidFileName)
+        assertEquals(name, (error as FsafException.InvalidFileName).fileName)
         // Checked before creating anything, so not even the parent directory exists
         assertFalse(env.rootDir.resolve("dir").exists())
+
+        // The deprecated nullable API throws it (instead of returning null)
+        assertThrows(FsafException.InvalidFileName::class.java) { fm.create(env.baseDir, segments) }
       } else {
-        assertNotNull("create failed for '$name'", fm.create(env.baseDir, segments))
+        assertNotNull("create failed for '$name'", fm.createOrError(env.baseDir, segments).getOrNull())
         assertTrue("'$name' not on disk", env.rootDir.resolve("dir/$name").isFile)
       }
     }
@@ -57,7 +63,7 @@ class InvalidFileNamesTest(private val backend: Backend) {
   @Test
   fun create_withInvalidDirectoryName() {
     if (rejects) {
-      assertThrows(InvalidFileNameException::class.java) { fm.create(env.baseDir, segments("a:b/file.txt")) }
+      assertTrue(fm.createOrError(env.baseDir, segments("a:b/file.txt")).exceptionOrNull() is FsafException.InvalidFileName)
       assertTrue(env.rootDir.list()!!.isEmpty())
     } else {
       assertNotNull(fm.create(env.baseDir, segments("a:b/file.txt")))
@@ -74,7 +80,7 @@ class InvalidFileNamesTest(private val backend: Backend) {
     val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
 
     if (rejects) {
-      assertThrows(InvalidFileNameException::class.java) { snapshot.create(env.baseDir, segments("dir/a:b.txt")) }
+      assertTrue(snapshot.createOrError(env.baseDir, segments("dir/a:b.txt")).exceptionOrNull() is FsafException.InvalidFileName)
       assertFalse(env.rootDir.resolve("dir").exists())
     } else {
       assertNotNull(snapshot.create(env.baseDir, segments("dir/a:b.txt")))
@@ -94,9 +100,8 @@ class InvalidFileNamesTest(private val backend: Backend) {
     val source = env.baseDir.clone(segments("src"))
 
     val destEnv = TestEnvironment(Backend.SafPathIds)
-    assertThrows(InvalidFileNameException::class.java) {
-      fm.copyDirectoryWithContent(source, destEnv.baseDir, recursively = true)
-    }
+    val error = fm.copyDirectoryWithContentOrError(source, destEnv.baseDir, recursively = true).exceptionOrNull()
+    assertTrue("$error", error is FsafException.InvalidFileName)
 
     assertTrue(destEnv.rootDir.list()!!.isEmpty())
   }

@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
 import com.github.k1rakishou.fsaf.file.Segment
@@ -84,28 +85,39 @@ object SAFHelper {
     segments: List<Segment>,
     pathBasedDocumentIdAuthorities: Set<String>
   ): SnapshotDocumentFile? {
+    return findDeepFileOrError(appContext, parentUri, segments, pathBasedDocumentIdAuthorities).getOrNull()
+  }
+
+  /** Like [findDeepFile], succeeds with null if the file doesn't exist */
+  internal fun findDeepFileOrError(
+    appContext: Context,
+    parentUri: Uri,
+    segments: List<Segment>,
+    pathBasedDocumentIdAuthorities: Set<String>
+  ): Result<SnapshotDocumentFile?> {
     check(segments.isNotEmpty()) { "segments must not be empty" }
 
     if (parentUri.authority in pathBasedDocumentIdAuthorities) {
       val names = segments.map { segment -> segment.name }
       if (names.any { name -> !isValidChildName(name) }) {
-        return null
+        return Result.success(null)
       }
 
       val childDocumentId = buildChildDocumentId(documentIdOf(parentUri), names)
       val childUri = childDocumentUri(parentUri, childDocumentId)
-      return queryDocument(appContext, childUri)
+      return queryDocumentOrError(appContext, childUri)
     }
 
     var file: SnapshotDocumentFile? = null
     for (segment in segments) {
       val uri = file?.uri() ?: parentUri
 
-      file = findSnapshotFile(appContext, uri, segment.name, false)
-        ?: return null
+      file = findSnapshotFileOrError(appContext, uri, segment.name)
+        .getOrElse { error -> return Result.failure(error) }
+        ?: return Result.success(null)
     }
 
-    return file
+    return Result.success(file)
   }
 
   /**
@@ -114,25 +126,37 @@ object SAFHelper {
    * document the tree points at is loaded), a document uri inside a tree or a single document uri.
    * */
   fun queryDocument(appContext: Context, uri: Uri): SnapshotDocumentFile? {
+    return queryDocumentOrError(appContext, uri).getOrElse { error ->
+      Log.d(TAG, "queryDocument() query failed, uri = $uri, error = ${error.message}")
+      null
+    }
+  }
+
+  /**
+   * Like [queryDocument], but tells "doesn't exist" (success with null) apart from failures (e.g.
+   * no permission).
+   * */
+  internal fun queryDocumentOrError(appContext: Context, uri: Uri): Result<SnapshotDocumentFile?> {
     val documentUri = toDocumentUri(uri)
 
     val cursor = try {
       appContext.contentResolver.query(documentUri, columns, null, null, null)
     } catch (error: Exception) {
       // Providers report a missing document either with a null cursor or by throwing (e.g.
-      // ExternalStorageProvider throws IllegalArgumentException, and SecurityException is thrown
-      // when the permission was revoked). A missing file is a normal outcome, so only debug level.
-      Log.d(TAG, "queryDocument() query failed, uri = $documentUri, error = ${error.message}")
-      null
+      // ExternalStorageProvider throws IllegalArgumentException)
+      val fsafError = error.toFsafException(documentUri.toString())
+      return if (fsafError is FsafException.NotFound) Result.success(null) else Result.failure(fsafError)
     }
 
-    return cursor?.use {
+    val documentFile = cursor?.use {
       if (!it.moveToFirst()) {
         return@use null
       }
 
       return@use snapshotFromCursor(appContext, documentUri, it)
     }
+
+    return Result.success(documentFile)
   }
 
   /**
@@ -156,10 +180,18 @@ object SAFHelper {
     appContext: Context,
     parentUri: Uri,
     name: String,
-    isTreeUri: Boolean
+    @Suppress("UNUSED_PARAMETER") isTreeUri: Boolean
   ): SnapshotDocumentFile? {
-    return findFile(appContext, parentUri, name, isTreeUri) { documentFile, preloadedInfo ->
-      return@findFile SnapshotDocumentFile(
+    return findSnapshotFileOrError(appContext, parentUri, name).getOrNull()
+  }
+
+  private fun findSnapshotFileOrError(
+    appContext: Context,
+    parentUri: Uri,
+    name: String
+  ): Result<SnapshotDocumentFile?> {
+    return findFileOrError(appContext, parentUri, name) { documentFile, preloadedInfo ->
+      return@findFileOrError SnapshotDocumentFile(
         appContext,
         documentFile,
         preloadedInfo.displayName,
@@ -191,10 +223,23 @@ object SAFHelper {
     @Suppress("UNUSED_PARAMETER") isTreeUri: Boolean,
     mapper: (DocumentFile, PreloadedInfo) -> T
   ): T? {
-    val childrenUri = childrenUri(parentUri)
-    val contentResolver = appContext.contentResolver
+    return findFileOrError(appContext, parentUri, name, mapper).getOrNull()
+  }
 
-    return contentResolver.query(childrenUri, columns, null, null, null)?.use { cursor ->
+  /** Like [findFile], succeeds with null if there is no such child (or no such parent) */
+  private fun <T> findFileOrError(
+    appContext: Context,
+    parentUri: Uri,
+    name: String,
+    mapper: (DocumentFile, PreloadedInfo) -> T
+  ): Result<T?> {
+    val cursor = queryChildren(appContext, parentUri)
+      .getOrElse { error ->
+        // A missing parent just means the child doesn't exist either
+        return if (error is FsafException.NotFound) Result.success(null) else Result.failure(error)
+      }
+
+    return Result.success(cursor.use {
       var caseInsensitiveMatch: T? = null
 
       while (cursor.moveToNext()) {
@@ -239,7 +284,7 @@ object SAFHelper {
       }
 
       return@use caseInsensitiveMatch
-    }
+    })
   }
 
   /**
@@ -312,10 +357,18 @@ object SAFHelper {
     parentUri: Uri,
     @Suppress("UNUSED_PARAMETER") isTreeUri: Boolean
   ): List<SnapshotDocumentFile> {
-    val resolver = appContext.contentResolver
-    val childrenUri = childrenUri(parentUri)
+    return listFilesOrError(appContext, parentUri).getOrDefault(emptyList())
+  }
 
-    return resolver.query(childrenUri, columns, null, null, null)?.use { cursor ->
+  /**
+   * Like [listFilesFast], fails with [FsafException.NotFound] if [parentUri] doesn't exist (a
+   * provider answers the children query of a missing directory with no cursor at all).
+   * */
+  internal fun listFilesOrError(appContext: Context, parentUri: Uri): Result<List<SnapshotDocumentFile>> {
+    val cursor = queryChildren(appContext, parentUri)
+      .getOrElse { error -> return Result.failure(error) }
+
+    return Result.success(cursor.use {
       val directories = mutableListOf<SnapshotDocumentFile>()
       val files = mutableListOf<SnapshotDocumentFile>()
 
@@ -341,8 +394,16 @@ object SAFHelper {
         }
       }
 
-      return@use directories + files
-    } ?: emptyList()
+      directories + files
+    })
+  }
+
+  /** The children cursor of [parentUri], [FsafException.NotFound] when the provider returns none */
+  private fun queryChildren(appContext: Context, parentUri: Uri): Result<Cursor> {
+    return fsafCatching(parentUri.toString()) {
+      appContext.contentResolver.query(childrenUri(parentUri), columns, null, null, null)
+        ?: throw FsafException.NotFound(parentUri.toString())
+    }
   }
 
   /**

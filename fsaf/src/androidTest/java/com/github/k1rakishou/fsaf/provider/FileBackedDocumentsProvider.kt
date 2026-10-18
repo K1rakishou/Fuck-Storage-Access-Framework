@@ -126,6 +126,11 @@ abstract class FileBackedDocumentsProvider : DocumentsProvider() {
     }
 
     val parent = fileFor(parentDocumentId)
+    if (!parent.exists()) {
+      // Like ExternalStorageProvider: the client gets no cursor at all
+      throw FileNotFoundException("Document $parentDocumentId does not exist")
+    }
+
     val cursor = MatrixCursor(projection ?: DEFAULT_DOCUMENT_PROJECTION)
     parent.listFiles()?.forEach { child ->
       stats.childRowsReturned.incrementAndGet()

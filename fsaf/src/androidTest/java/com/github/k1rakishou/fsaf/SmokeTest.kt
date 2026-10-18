@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.github.k1rakishou.fsaf
 
 import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments

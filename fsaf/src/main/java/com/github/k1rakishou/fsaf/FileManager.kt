@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.annotation.CheckResult
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.extensions.copyInto
 import com.github.k1rakishou.fsaf.extensions.extension
@@ -18,6 +19,8 @@ import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import com.github.k1rakishou.fsaf.util.StorageLocation
 import com.github.k1rakishou.fsaf.util.StorageLocations
+import com.github.k1rakishou.fsaf.util.fsafCatching
+import com.github.k1rakishou.fsaf.util.getOrNullThrowingInvalidName
 import java.io.*
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
@@ -32,8 +35,11 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * [fatFileNameAuthorities] are the authorities of DocumentsProviders that replace characters
  * invalid on FAT (`" * : < > ? \ |` and control characters) with '_' when creating a document (like
- * ExternalStorageProvider). `create()` throws [InvalidFileNameException] for such names there,
- * instead of creating a file with a different name.
+ * ExternalStorageProvider). `createOrError()` fails with [FsafException.InvalidFileName] for such
+ * names there, instead of creating a file with a different name.
+ *
+ * Operations that can fail return a [Result] whose failure is an [FsafException] (see
+ * [BaseFileManager]). The old nullable/Boolean functions are deprecated wrappers.
  * */
 class FileManager(
   private val appContext: Context,
@@ -95,29 +101,28 @@ class FileManager(
   /**
    * Creates an external file from Uri.
    * Use this method to convert external file uri (file that may be located at sd card) into an
-   * AbstractFile. If a file does not exist null is returned.
+   * AbstractFile. Fails with [FsafException.NotFound] if it does not exist.
    * Does not create file on the disk automatically!
    * */
-  fun fromUri(uri: Uri): ExternalFile? {
+  @CheckResult
+  fun fromUriOrError(uri: Uri): Result<ExternalFile> {
     // Everything (existence, type, name, ...) is loaded with a single query
-    val documentFile = SAFHelper.queryDocument(appContext, uri)
-      ?: return null
+    val documentFile = SAFHelper.queryDocumentOrError(appContext, uri)
+      .getOrElse { error -> return Result.failure(error) }
+      ?: return Result.failure(FsafException.NotFound(uri.toString()))
 
-    return if (documentFile.isFile()) {
-      val filename = documentFile.name()
-        ?: return null
-
-      ExternalFile(
-        appContext,
-        Root.FileRoot(documentFile, filename)
-      )
-    } else {
-      ExternalFile(
-        appContext,
-        Root.DirRoot(documentFile)
-      )
+    if (!documentFile.isFile()) {
+      return Result.success(ExternalFile(appContext, Root.DirRoot(documentFile)))
     }
+
+    val filename = documentFile.name()
+      ?: return Result.failure(FsafException.Failed("The provider returned no name for $uri"))
+
+    return Result.success(ExternalFile(appContext, Root.FileRoot(documentFile, filename)))
   }
+
+  @Deprecated("Use fromUriOrError()", ReplaceWith("fromUriOrError(uri).getOrNull()"))
+  fun fromUri(uri: Uri): ExternalFile? = fromUriOrError(uri).getOrNull()
 
   /**
    * Creates RawFile from the Java File.
@@ -152,8 +157,13 @@ class FileManager(
     directoryManager.unregisterBaseDir(clazz)
   }
 
+  inline fun <reified T> newBaseDirectoryFileOrError(): Result<AbstractFile> {
+    return newBaseDirectoryFileOrError(T::class.java)
+  }
+
+  @Deprecated("Use newBaseDirectoryFileOrError()", ReplaceWith("newBaseDirectoryFileOrError<T>().getOrNull()"))
   inline fun <reified T> newBaseDirectoryFile(): AbstractFile? {
-    return newBaseDirectoryFile(T::class.java)
+    return newBaseDirectoryFileOrError(T::class.java).getOrNull()
   }
 
   inline fun <reified T> isBaseDirAlreadyRegistered(file: AbstractFile): Boolean {
@@ -191,19 +201,18 @@ class FileManager(
 
   /**
    * Instantiates a new AbstractFile with the root being in the base directory with [clazz]
-   * base directory id.
+   * base directory id. Fails if the base directory isn't registered, doesn't exist, isn't a
+   * directory or the app lost its permission for it.
    *
    * Does not create file on the disk automatically! (just like the Java File)
-   * Use one of the [create] methods to create a file on the disk.
+   * Use one of the [createOrError] methods to create a file on the disk.
    * */
-  fun newBaseDirectoryFile(clazz: Class<*>): AbstractFile? {
+  @CheckResult
+  fun newBaseDirectoryFileOrError(clazz: Class<*>): Result<AbstractFile> {
     val baseDir = directoryManager.getBaseDirByClass(clazz)
-    if (baseDir == null) {
-      Log.e(TAG, "Base directory with class $clazz is not registered")
-      return null
-    }
+      ?: return Result.failure(FsafException.Failed("Base directory with class $clazz is not registered"))
 
-    val resultFile = when (baseDir.currentActiveBaseDirType()) {
+    return when (baseDir.currentActiveBaseDirType()) {
       BaseDirectory.ActiveBaseDirType.SafBaseDir -> {
         val dirUri = checkNotNull(baseDir.getDirUri()) {
           "Current active base dir is SafBaseDir but baseDir.getDirUri() returned null! " +
@@ -211,36 +220,23 @@ class FileManager(
         }
 
         if (!SAFHelper.isTreeUri(baseDir)) {
-          Log.e(TAG, "Not a tree uri ${baseDir.dirPath()}")
-          return null
+          return Result.failure(FsafException.Failed("Not a tree uri ${baseDir.dirPath()}"))
         }
 
         if (!directoryManager.checkBaseDirSafStillHasPermissions(dirUri)) {
-          Log.e(TAG, "No permissions for base directory ${dirUri}")
-          return null
+          return Result.failure(FsafException.NoPermission(dirUri.toString()))
         }
 
         // Existence, type and the virtual flag all come from this single query
-        val treeDirectory = SAFHelper.queryDocument(appContext, dirUri)
-        if (treeDirectory == null) {
-          Log.e(TAG, "Base directory ${clazz} with path ${baseDir.dirPath()} does not exist!")
-          return null
+        val treeDirectory = SAFHelper.queryDocumentOrError(appContext, dirUri)
+          .getOrElse { error -> return Result.failure(error) }
+          ?: return Result.failure(FsafException.NotFound(dirUri.toString()))
+
+        if (!treeDirectory.isDirectory() || treeDirectory.isVirtual()) {
+          return Result.failure(FsafException.NotADirectory(dirUri.toString()))
         }
 
-        if (!treeDirectory.isDirectory()) {
-          Log.e(TAG, "Base directory ${clazz} with path ${baseDir.dirPath()} is not a directory!")
-          return null
-        }
-
-        if (treeDirectory.isVirtual()) {
-          Log.e(TAG, "Base directory ${clazz} with path ${baseDir.dirPath()} is a virtual file!")
-          return null
-        }
-
-        return ExternalFile(
-          appContext,
-          Root.DirRoot(treeDirectory)
-        )
+        Result.success(ExternalFile(appContext, Root.DirRoot(treeDirectory)))
       }
       BaseDirectory.ActiveBaseDirType.JavaFileBaseDir -> {
         val dirFile = checkNotNull(baseDir.getDirFile()) {
@@ -248,27 +244,17 @@ class FileManager(
             "If a base dir is active it must be not null!"
         }
 
-        RawFile(
-          Root.DirRoot(dirFile)
-        )
+        when {
+          !dirFile.exists() -> Result.failure(FsafException.NotFound(dirFile.absolutePath))
+          !dirFile.isDirectory -> Result.failure(FsafException.NotADirectory(dirFile.absolutePath))
+          else -> Result.success(RawFile(Root.DirRoot(dirFile)))
+        }
       }
-      else -> {
-        throw IllegalStateException("${baseDir.javaClass.name} is not supported!")
-      }
     }
-
-    if (!exists(resultFile)) {
-      Log.e(TAG, "Base directory ${clazz} with path ${resultFile.getFullPath()} does not exist!")
-      return null
-    }
-
-    if (!isDirectory(resultFile)) {
-      Log.e(TAG, "Base directory ${clazz} with path ${resultFile.getFullPath()} is not a directory!")
-      return null
-    }
-
-    return resultFile
   }
+
+  @Deprecated("Use newBaseDirectoryFileOrError()", ReplaceWith("newBaseDirectoryFileOrError(clazz).getOrNull()"))
+  fun newBaseDirectoryFile(clazz: Class<*>): AbstractFile? = newBaseDirectoryFileOrError(clazz).getOrNull()
 
   inline fun <reified T> baseDirectoryExists(): Boolean {
     return baseDirectoryExists(T::class.java)
@@ -277,27 +263,17 @@ class FileManager(
   /**
    * Checks whether at least one of the directory type exists for the current [BaseDirectory].
    * [BaseDirectory] may have a SAF directory and a fallback java file backed directory. If neither
-   * of them is registered or they both return null this method will return null as well.
+   * of them is registered or they both don't exist this method returns false.
    * */
-  @Suppress("UNCHECKED_CAST")
   fun baseDirectoryExists(clazz: Class<*>): Boolean {
-    val baseDirFile = newBaseDirectoryFile(clazz as Class<BaseDirectory>)
-    if (baseDirFile == null) {
-      Log.e(TAG, "baseDirectoryExists() newBaseDirectoryFile returned null")
-      return false
-    }
-
-    if (!exists(baseDirFile)) {
-      return false
-    }
-
-    return true
+    return newBaseDirectoryFileOrError(clazz).isSuccess
   }
 
   /**
    * Similar to [AbstractFile.cloneUnsafe]. Use only if you are sure in your input.
    * */
-  fun createUnsafe(baseDir: AbstractFile, path: String): AbstractFile? {
+  @CheckResult
+  fun createUnsafeOrError(baseDir: AbstractFile, path: String): Result<AbstractFile> {
     val segmentStrings = path.splitIntoSegments()
 
     val segments = segmentStrings.mapIndexed { index, segmentString ->
@@ -308,73 +284,92 @@ class FileManager(
       return@mapIndexed DirectorySegment(segmentString)
     }
 
-    return create(baseDir, segments)
+    return createOrError(baseDir, segments)
   }
 
   /**
    * [name] should not contain an extension
    * */
-  fun createDir(baseDir: AbstractFile, name: String): AbstractFile? {
-    return create(baseDir, DirectorySegment(name))
+  @CheckResult
+  fun createDirOrError(baseDir: AbstractFile, name: String): Result<AbstractFile> {
+    return createOrError(baseDir, DirectorySegment(name))
   }
 
   /**
    * [name] may contain an extension
    * */
-  fun createFile(baseDir: AbstractFile, name: String): AbstractFile? {
-    return create(baseDir, FileSegment(name))
+  @CheckResult
+  fun createFileOrError(baseDir: AbstractFile, name: String): Result<AbstractFile> {
+    return createOrError(baseDir, FileSegment(name))
   }
 
-  fun create(baseDir: AbstractFile, segment: Segment): AbstractFile? {
-    return create(baseDir, listOf(segment))
+  @CheckResult
+  fun createOrError(baseDir: AbstractFile, segment: Segment): Result<AbstractFile> {
+    return createOrError(baseDir, listOf(segment))
   }
 
-  override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, emptyList())
+  @CheckResult
+  fun createOrError(baseDir: AbstractFile, vararg segments: Segment): Result<AbstractFile> {
+    return createOrError(baseDir, segments.toList())
   }
 
-  fun create(baseDir: AbstractFile, vararg segments: Segment): AbstractFile? {
-    return create(baseDir, segments.toList())
-  }
-
-  override fun create(baseDir: AbstractFile, segments: List<Segment>): AbstractFile? {
+  override fun createOrError(baseDir: AbstractFile, segments: List<Segment>): Result<AbstractFile> {
     if (segments.isEmpty() && exists(baseDir)) {
-      return baseDir
+      return Result.success(baseDir)
     }
 
     // baseDir's own segments are created too
-    val segmentsToAppend = segments
-
-    val manager = managers[baseDir.getFileManagerId()]
-      ?: throw NotImplementedError(
-        "Not implemented for ${baseDir.javaClass.name}, " +
-          "fileManagerId = ${baseDir.getFileManagerId()}"
-      )
-
-    return manager.create(
-      baseDir.clone(),
-      segmentsToAppend
-    )
+    return managerOf(baseDir).createOrError(baseDir.clone(), segments)
   }
+
+  @Deprecated("Use createUnsafeOrError()", ReplaceWith("createUnsafeOrError(baseDir, path).getOrNull()"))
+  fun createUnsafe(baseDir: AbstractFile, path: String): AbstractFile? =
+    createUnsafeOrError(baseDir, path).getOrNullThrowingInvalidName()
+
+  @Deprecated("Use createDirOrError()", ReplaceWith("createDirOrError(baseDir, name).getOrNull()"))
+  fun createDir(baseDir: AbstractFile, name: String): AbstractFile? =
+    createDirOrError(baseDir, name).getOrNullThrowingInvalidName()
+
+  @Deprecated("Use createFileOrError()", ReplaceWith("createFileOrError(baseDir, name).getOrNull()"))
+  fun createFile(baseDir: AbstractFile, name: String): AbstractFile? =
+    createFileOrError(baseDir, name).getOrNullThrowingInvalidName()
+
+  @Deprecated("Use createOrError()", ReplaceWith("createOrError(baseDir, segment).getOrNull()"))
+  fun create(baseDir: AbstractFile, segment: Segment): AbstractFile? =
+    createOrError(baseDir, segment).getOrNullThrowingInvalidName()
+
+  @Deprecated("Use createOrError()", ReplaceWith("createOrError(baseDir, *segments).getOrNull()"))
+  fun create(baseDir: AbstractFile, vararg segments: Segment): AbstractFile? =
+    createOrError(baseDir, segments.toList()).getOrNullThrowingInvalidName()
 
   /**
    * Copies one file's contents into another. Does not, in any way, modify the source file
    * */
-  fun copyFileContents(sourceFile: AbstractFile, destinationFile: AbstractFile): Boolean {
-    return try {
-      getInputStream(sourceFile)?.use { inputStream ->
-        getOutputStream(destinationFile)?.use { outputStream ->
-          inputStream.copyInto(outputStream)
-          return@use true
-        }
-      } ?: false
-    } catch (e: IOException) {
-      Log.e(TAG, "IOException while copying one file into another", e)
-      false
-    } catch (e: SecurityException) {
-      Log.e(TAG, "SecurityException while copying one file into another", e)
-      false
+  @CheckResult
+  fun copyFileContentsOrError(sourceFile: AbstractFile, destinationFile: AbstractFile): Result<Unit> {
+    val inputStream = getInputStreamOrError(sourceFile)
+      .getOrElse { error -> return Result.failure(error) }
+
+    val outputStream = getOutputStreamOrError(destinationFile)
+      .getOrElse { error ->
+        inputStream.close()
+        return Result.failure(error)
+      }
+
+    // close() is part of it: some providers only write the data when the stream is closed
+    return fsafCatching(destinationFile.getFullPath()) {
+      inputStream.use { outputStream.use { inputStream.copyInto(outputStream) } }
     }
+  }
+
+  @Deprecated(
+    "Use copyFileContentsOrError()",
+    ReplaceWith("copyFileContentsOrError(sourceFile, destinationFile).isSuccess")
+  )
+  fun copyFileContents(sourceFile: AbstractFile, destinationFile: AbstractFile): Boolean {
+    return copyFileContentsOrError(sourceFile, destinationFile)
+      .onFailure { error -> Log.e(TAG, "copyFileContents() failed", error) }
+      .isSuccess
   }
 
   /**
@@ -389,56 +384,50 @@ class FileManager(
    * 1 - How many files and directories have been copied so far
    * 2 - Total amount of files and directories to be copied
    *
-   * if [updateFunc] returns true that means that we need to cancel the copying. If [updateFunc] is
-   * not provided then there is no way to cancel this method
+   * if [updateFunc] returns true that means that we need to cancel the copying (which still counts
+   * as a success). If [updateFunc] is not provided then there is no way to cancel this method.
    *
-   * @throws InvalidFileNameException if the destination's provider wouldn't keep one of the names
-   * (see [fatFileNameAuthorities]). Checked before anything is copied.
+   * Fails with [FsafException.InvalidFileName] if the destination's provider wouldn't keep one of
+   * the names (see [fatFileNameAuthorities]), checked before anything is copied. Other failures
+   * stop the copy where it is.
    * */
-  fun copyDirectoryWithContent(
+  @CheckResult
+  fun copyDirectoryWithContentOrError(
     sourceDir: AbstractFile,
     destDir: AbstractFile,
     recursively: Boolean,
     // You may want to show some kind of a progress dialog which will show how many files have
     // been copied so far and how many are left
     updateFunc: ((Int, Int) -> Boolean)? = null
-  ): Boolean {
-    if (!exists(sourceDir)) {
-      Log.e(TAG, "Source directory does not exists, path = ${sourceDir.getFullPath()}")
-      return false
-    }
+  ): Result<Unit> {
+    for (dir in listOf(sourceDir, destDir)) {
+      if (!exists(dir)) {
+        return Result.failure(FsafException.NotFound(dir.getFullPath()))
+      }
 
-    if (!exists(destDir)) {
-      Log.e(TAG, "Destination directory does not exists, path = ${destDir.getFullPath()}")
-      return false
-    }
-
-    if (!isDirectory(sourceDir)) {
-      Log.e(TAG, "Source directory is not a directory, path = ${sourceDir.getFullPath()}")
-      return false
-    }
-
-    if (!isDirectory(destDir)) {
-      Log.e(TAG, "Destination directory is not a directory, path = ${destDir.getFullPath()}")
-      return false
+      if (!isDirectory(dir)) {
+        return Result.failure(FsafException.NotADirectory(dir.getFullPath()))
+      }
     }
 
     // Collect everything first (one listing per directory) so that the progress callback knows
     // the total. Relative paths are built from the names, never from uri/path strings, since the
     // same file may be represented by different strings.
-    val entries = collectCopyEntries(sourceDir, recursively)
+    val entries = collectCopyEntriesOrError(sourceDir, recursively)
+      .getOrElse { error -> return Result.failure(error) }
+
     if (entries.isEmpty()) {
-      Log.d(TAG, "Source directory is empty, nothing to copy")
-      return true
+      return Result.success(Unit)
     }
 
-    val destRoot = checkNotNull(flattenSegments(destDir)) {
-      "copyDirectoryWithContent() Couldn't resolve ${destDir.getFullPath()}"
-    }
+    val destRoot = flattenSegmentsOrError(destDir)
+      .getOrElse { error -> return Result.failure(error) }
+      ?: return Result.failure(FsafException.NotFound(destDir.getFullPath()))
 
     // Names the destination's provider wouldn't keep are rejected before anything is copied
     (managers[destRoot.getFileManagerId()] as? ExternalFileManager)
-      ?.checkFileNames(destRoot, entries.map { entry -> entry.relativePath.last() })
+      ?.invalidFileName(destRoot, entries.map { entry -> entry.relativePath.last() })
+      ?.let { error -> return Result.failure(error) }
 
     // Destination directories by relative path. Directories created by this copy are known to be
     // empty, so their children can be created without checking whether they already exist.
@@ -458,38 +447,52 @@ class FileManager(
 
       val alreadyExists = parentPath !in freshDirs &&
         name in existingNames.getOrPut(parentPath) {
-          listFiles(parentDir).map { file -> getName(file) }.toSet()
+          namesInOrError(parentDir).getOrElse { error -> return Result.failure(error) }
         }
 
       val newFile = if (alreadyExists) {
-        create(parentDir, segment)
+        createOrError(parentDir, segment)
       } else {
-        createNew(parentDir, segment)
-      }
-
-      if (newFile == null) {
-        Log.e(TAG, "Couldn't create ${entry.relativePath.joinToString("/")} in ${destDir.getFullPath()}")
-        return false
-      }
+        createNewOrError(parentDir, segment)
+      }.getOrElse { error -> return Result.failure(error) }
 
       if (entry.isDirectory) {
         destDirs[entry.relativePath] = newFile
         if (!alreadyExists) {
           freshDirs += entry.relativePath
         }
-      } else if (!copyFileContents(entry.file, newFile)) {
-        Log.e(TAG, "Couldn't copy ${entry.file.getFullPath()} into ${newFile.getFullPath()}")
-        return false
+      } else {
+        copyFileContentsOrError(entry.file, newFile)
+          .onFailure { error -> return Result.failure(error) }
       }
 
       val cancel = updateFunc?.invoke(index + 1, entries.size) ?: false
       if (cancel) {
-        Log.e(TAG, "Cancelled")
-        return true
+        Log.d(TAG, "copyDirectoryWithContent() cancelled")
+        return Result.success(Unit)
       }
     }
 
-    return true
+    return Result.success(Unit)
+  }
+
+  /**
+   * @throws FsafException.InvalidFileName if the destination's provider wouldn't keep one of the
+   * names
+   * */
+  @Deprecated(
+    "Use copyDirectoryWithContentOrError()",
+    ReplaceWith("copyDirectoryWithContentOrError(sourceDir, destDir, recursively, updateFunc).isSuccess")
+  )
+  fun copyDirectoryWithContent(
+    sourceDir: AbstractFile,
+    destDir: AbstractFile,
+    recursively: Boolean,
+    updateFunc: ((Int, Int) -> Boolean)? = null
+  ): Boolean {
+    return copyDirectoryWithContentOrError(sourceDir, destDir, recursively, updateFunc)
+      .onFailure { error -> Log.e(TAG, "copyDirectoryWithContent() failed", error) }
+      .getOrNullThrowingInvalidName() != null
   }
 
   private class CopyEntry(
@@ -501,7 +504,7 @@ class FileManager(
   /**
    * Breadth-first, so every directory comes before its contents.
    * */
-  private fun collectCopyEntries(sourceDir: AbstractFile, recursively: Boolean): List<CopyEntry> {
+  private fun collectCopyEntriesOrError(sourceDir: AbstractFile, recursively: Boolean): Result<List<CopyEntry>> {
     val entries = mutableListOf<CopyEntry>()
     val queue = LinkedList<Pair<AbstractFile, List<String>>>()
     queue.add(sourceDir to emptyList())
@@ -509,9 +512,15 @@ class FileManager(
     while (queue.isNotEmpty()) {
       val (dir, dirPath) = queue.poll()!!
 
-      for (file in listFiles(dir)) {
+      val files = listFilesOrError(dir)
+        .getOrElse { error -> return Result.failure(error) }
+
+      for (file in files) {
+        val name = getNameOrError(file)
+          .getOrElse { error -> return Result.failure(error) }
+
         val isDirectory = isDirectory(file)
-        val entry = CopyEntry(file, dirPath + getName(file), isDirectory)
+        val entry = CopyEntry(file, dirPath + name, isDirectory)
         entries += entry
 
         if (isDirectory && recursively) {
@@ -520,18 +529,26 @@ class FileManager(
       }
     }
 
-    return entries
+    return Result.success(entries)
+  }
+
+  private fun namesInOrError(dir: AbstractFile): Result<Set<String>> {
+    val files = listFilesOrError(dir)
+      .getOrElse { error -> return Result.failure(error) }
+
+    return Result.success(files.mapNotNull { file -> getNameOrError(file).getOrNull() }.toSet())
   }
 
   /**
    * Creates [segment] directly inside [parentDir] without checking whether it already exists. Only
-   * for directories that are known to be empty. Falls back to [create] for custom file managers.
+   * for directories that are known to be empty. Falls back to [createOrError] for custom file
+   * managers.
    * */
-  private fun createNew(parentDir: AbstractFile, segment: Segment): AbstractFile? {
+  private fun createNewOrError(parentDir: AbstractFile, segment: Segment): Result<AbstractFile> {
     return when (val manager = managers[parentDir.getFileManagerId()]) {
-      is ExternalFileManager -> manager.createNew(parentDir, segment)
-      is RawFileManager -> manager.createNew(parentDir, segment)
-      else -> create(parentDir, segment)
+      is ExternalFileManager -> manager.createNewOrError(parentDir, segment)
+      is RawFileManager -> manager.createNewOrError(parentDir, segment)
+      else -> createOrError(parentDir, segment)
     }
   }
 
@@ -562,7 +579,7 @@ class FileManager(
     }
 
     if (!recursively) {
-      listFiles(directory).forEach { file -> func(file) }
+      listFilesOrError(directory).getOrDefault(emptyList()).forEach { file -> func(file) }
       return
     }
 
@@ -578,7 +595,7 @@ class FileManager(
 
       when {
         isDirectory(file) -> {
-          val innerFiles = listFiles(file)
+          val innerFiles = listFilesOrError(file).getOrDefault(emptyList())
           if (traverseMode.includeDirs()) {
             if (file.getFullPath() != directoryFullPath) {
               func(file)
@@ -602,152 +619,65 @@ class FileManager(
     }
   }
 
-  override fun exists(file: AbstractFile): Boolean {
-    return managers[file.getFileManagerId()]?.exists(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun exists(file: AbstractFile): Boolean = managerOf(file).exists(file)
 
-  override fun isFile(file: AbstractFile): Boolean {
-    return managers[file.getFileManagerId()]?.isFile(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun isFile(file: AbstractFile): Boolean = managerOf(file).isFile(file)
 
-  override fun isDirectory(file: AbstractFile): Boolean {
-    return managers[file.getFileManagerId()]?.isDirectory(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun isDirectory(file: AbstractFile): Boolean = managerOf(file).isDirectory(file)
 
-  override fun canRead(file: AbstractFile): Boolean {
-    return managers[file.getFileManagerId()]?.canRead(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun canRead(file: AbstractFile): Boolean = managerOf(file).canRead(file)
 
-  override fun canWrite(file: AbstractFile): Boolean {
-    return managers[file.getFileManagerId()]?.canWrite(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun canWrite(file: AbstractFile): Boolean = managerOf(file).canWrite(file)
 
-  override fun getSegmentNames(file: AbstractFile): List<String> {
-    return managers[file.getFileManagerId()]?.getSegmentNames(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun getSegmentNames(file: AbstractFile): List<String> = managerOf(file).getSegmentNames(file)
 
-  override fun delete(file: AbstractFile): Boolean {
-    return managers[file.getFileManagerId()]?.delete(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun deleteOrError(file: AbstractFile): Result<Unit> = managerOf(file).deleteOrError(file)
 
-  override fun deleteContent(dir: AbstractFile): Boolean {
-    return managers[dir.getFileManagerId()]?.deleteContent(dir)
-      ?: throw NotImplementedError(
-        "Not implemented for ${dir.javaClass.name}, fileManagerId = ${dir.getFileManagerId()}"
-      )
-  }
+  override fun deleteContentOrError(dir: AbstractFile): Result<Unit> = managerOf(dir).deleteContentOrError(dir)
 
-  override fun getInputStream(file: AbstractFile): InputStream? {
-    val manager = managers[file.getFileManagerId()]
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
+  override fun getInputStreamOrError(file: AbstractFile): Result<InputStream> =
+    managerOf(file).getInputStreamOrError(file)
 
-    return manager.getInputStream(file)
-  }
+  override fun getOutputStreamOrError(file: AbstractFile): Result<OutputStream> =
+    managerOf(file).getOutputStreamOrError(file)
 
-  override fun getOutputStream(file: AbstractFile): OutputStream? {
-    val manager = managers[file.getFileManagerId()]
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
+  override fun getNameOrError(file: AbstractFile): Result<String> = managerOf(file).getNameOrError(file)
 
-    return manager.getOutputStream(file)
-  }
+  /**
+   * @throws FsafException if the name can't be determined (e.g. the file doesn't exist)
+   * */
+  @Deprecated("Use getNameOrError()", ReplaceWith("getNameOrError(file).getOrNull()"))
+  override fun getName(file: AbstractFile): String = getNameOrError(file).getOrThrow()
 
-  override fun getName(file: AbstractFile): String {
-    return managers[file.getFileManagerId()]?.getName(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
+  override fun flattenSegmentsOrError(file: AbstractFile): Result<AbstractFile?> =
+    managerOf(file).flattenSegmentsOrError(file)
 
-  override fun flattenSegments(file: AbstractFile): AbstractFile? {
-    val manager = managers[file.getFileManagerId()]
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
+  override fun findFileOrError(dir: AbstractFile, fileName: String): Result<AbstractFile?> =
+    managerOf(dir).findFileOrError(dir, fileName)
 
-    return manager.flattenSegments(file)
-  }
+  override fun getLength(file: AbstractFile): Long = managerOf(file).getLength(file)
 
-  override fun findFile(dir: AbstractFile, fileName: String): AbstractFile? {
-    val manager = managers[dir.getFileManagerId()]
-      ?: throw NotImplementedError(
-        "Not implemented for ${dir.javaClass.name}, fileManagerId = ${dir.getFileManagerId()}"
-      )
+  override fun listFilesOrError(dir: AbstractFile): Result<List<AbstractFile>> = managerOf(dir).listFilesOrError(dir)
 
-    return manager.findFile(dir, fileName)
-  }
+  override fun lastModified(file: AbstractFile): Long = managerOf(file).lastModified(file)
 
-  override fun getLength(file: AbstractFile): Long {
-    return managers[file.getFileManagerId()]?.getLength(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
-
-  override fun listFiles(dir: AbstractFile): List<AbstractFile> {
-    return managers[dir.getFileManagerId()]?.listFiles(dir)
-      ?: throw NotImplementedError(
-        "Not implemented for ${dir.javaClass.name}, fileManagerId = ${dir.getFileManagerId()}"
-      )
-  }
-
-  override fun lastModified(file: AbstractFile): Long {
-    return managers[file.getFileManagerId()]?.lastModified(file)
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, " +
-          "fileManagerId = ${file.getFileManagerId()}"
-      )
-  }
-
-  override fun getParcelFileDescriptor(
+  override fun getParcelFileDescriptorOrError(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode
-  ): ParcelFileDescriptor? {
-    val manager = managers[file.getFileManagerId()]
-      ?: throw NotImplementedError(
-        "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
-      )
+  ): Result<ParcelFileDescriptor> = managerOf(file).getParcelFileDescriptorOrError(file, fileDescriptorMode)
 
-    return manager.getParcelFileDescriptor(file, fileDescriptorMode)
-  }
-
-  override fun <T> withFileDescriptor(
+  override fun <T> withFileDescriptorOrError(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode,
-    func: (FileDescriptor) -> T?
-  ): T? {
-    val manager = managers[file.getFileManagerId()]
+    func: (FileDescriptor) -> T
+  ): Result<T> = managerOf(file).withFileDescriptorOrError(file, fileDescriptorMode, func)
+
+  private fun managerOf(file: AbstractFile): BaseFileManager {
+    return managers[file.getFileManagerId()]
       ?: throw NotImplementedError(
         "Not implemented for ${file.javaClass.name}, fileManagerId = ${file.getFileManagerId()}"
       )
-
-    return manager.withFileDescriptor(file, fileDescriptorMode, func)
   }
-
 
   /**
    * Manually creates a snapshot of a directory (with sub directories if [includeSubDirs] is true).
@@ -769,7 +699,7 @@ class FileManager(
 
     // A dir that still has segments (e.g. baseDir.clone("sub")) has to be resolved first,
     // otherwise its root would be snapshotted
-    val snapshotRoot = checkNotNull(flattenSegments(dir)) {
+    val snapshotRoot = checkNotNull(flattenSegmentsOrError(dir).getOrNull()) {
       "createSnapshot() Couldn't resolve ${dir.getFullPath()}"
     }
 

@@ -8,7 +8,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
-import com.github.k1rakishou.fsaf.InvalidFileNameException
+import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
 import com.github.k1rakishou.fsaf.extensions.getMimeFromFilename
@@ -18,8 +18,8 @@ import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 import com.github.k1rakishou.fsaf.util.CreateLocks
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import com.github.k1rakishou.fsaf.util.StorageLocations
+import com.github.k1rakishou.fsaf.util.fsafCatching
 import java.io.FileDescriptor
-import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.ArrayDeque
@@ -42,104 +42,91 @@ open class ExternalFileManager(
 ) : BaseFileManager {
   private val mimeTypeMap = MimeTypeMap.getSingleton()
 
-  override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, emptyList())
+  override fun createOrError(baseDir: AbstractFile): Result<ExternalFile> {
+    return createOrError(baseDir, emptyList())
   }
 
   /**
    * Creates [baseDir] (including its own segments) with [segments] appended to it, like mkdirs()
    * for both directories and files. Existing files/directories are reused.
-   *
-   * @throws InvalidFileNameException if the provider would change one of the names, see
-   * [InvalidFileNameException]. Nothing is created then.
    * */
-  override fun create(baseDir: AbstractFile, segments: List<Segment>): ExternalFile? {
+  override fun createOrError(baseDir: AbstractFile, segments: List<Segment>): Result<ExternalFile> {
     val root = baseDir.getFileRoot<CachingDocumentFile>()
     @Suppress("NAME_SHADOWING")
     val segments = baseDir.getFileSegments() + segments
 
     if (segments.isEmpty()) {
-      if (exists(baseDir)) {
-        return baseDir as ExternalFile
-      }
+      // Nothing to create, the root itself can only be used if it exists
+      resolveOrError(baseDir)
+        .getOrElse { error -> return Result.failure(error) }
+        ?: return Result.failure(FsafException.NotFound(baseDir.getFullPath()))
 
-      throw IllegalStateException("create() Segments are empty and " +
-        "baseDir (${baseDir.getFullPath()}) does not exist")
+      return Result.success(baseDir as ExternalFile)
     }
 
-    check(root !is Root.FileRoot) {
-      "create() root is already FileRoot, cannot append anything anymore, " +
-        "root = ${root.holder.uri()}, " +
-        "segments = ${segments.joinToString()}"
+    if (root is Root.FileRoot) {
+      return Result.failure(FsafException.NotADirectory(root.holder.uri().toString()))
     }
 
     // Before creating anything, so that a rejected path doesn't leave half of its directories behind
-    checkFileNames(baseDir, segments.map { segment -> segment.name })
+    invalidFileName(baseDir, segments.map { segment -> segment.name })
+      ?.let { error -> return Result.failure(error) }
 
     if (isPathBased(root.holder) && segments.size > 1) {
       // One query when the whole thing already exists (the common case)
-      val existing = SAFHelper.findDeepFile(
+      val existing = SAFHelper.findDeepFileOrError(
         appContext,
         root.holder.uri(),
         segments,
         pathBasedDocumentIdAuthorities
-      )
+      ).getOrElse { error -> return Result.failure(error) }
 
       if (existing != null && existing.isFile() == segments.last().isFileName) {
-        return toExternalFile(existing, segments.last())
+        return Result.success(toExternalFile(existing, segments.last()))
       }
     }
 
-    var newFile: CachingDocumentFile? = null
+    var current: CachingDocumentFile = root.holder
 
-    for (segment in segments) {
-      val innerFile = newFile ?: root.holder
+    for ((index, segment) in segments.withIndex()) {
+      val parent = current
 
       // Looking up and creating must be atomic, otherwise two threads may both see the segment
       // as missing and both create it. Keyed by the document itself, not its uri: the same
       // directory has different uris when reached through different trees.
-      val parentKey = innerFile.uri().authority + '/' + SAFHelper.documentIdOf(innerFile.uri())
+      val parentKey = parent.uri().authority + '/' + SAFHelper.documentIdOf(parent.uri())
       val segmentFile = CreateLocks.withLock(parentKey, segment.name) {
-        findChild(innerFile, segment.name) ?: createChild(innerFile, segment)
-      }
-
-      if (segmentFile == null) {
-        return null
-      }
+        findChildOrError(parent, segment.name).fold(
+          onSuccess = { found -> if (found != null) Result.success(found) else createChildOrError(parent, segment) },
+          onFailure = { error -> Result.failure(error) }
+        )
+      }.getOrElse { error -> return Result.failure(error) }
 
       // Found documents know their type already, a just created one is what we asked for (asking it
       // would cost an IPC)
       val isFile = if (segmentFile is SnapshotDocumentFile) segmentFile.isFile() else segment.isFileName
-      if (isFile) {
-        // Ignore any left segments (which we shouldn't have) after encountering fileName
-        // segment
-        return ExternalFile(
-          appContext,
-          Root.FileRoot(segmentFile, segment.name)
-        )
+      val isLast = index == segments.lastIndex
+
+      if (!isLast && isFile) {
+        return Result.failure(FsafException.NotADirectory(segmentFile.uri().toString()))
       }
 
-      newFile = segmentFile
-    }
+      if (isLast && isFile != segment.isFileName) {
+        val uri = segmentFile.uri().toString()
+        return Result.failure(if (segment.isFileName) FsafException.NotAFile(uri) else FsafException.NotADirectory(uri))
+      }
 
-    if (newFile == null) {
-      Log.e(TAG, "create() result file is null")
-      return null
+      current = segmentFile
     }
 
     val lastSegment = segments.last()
-    val isLastSegmentFilename = lastSegment.isFileName
-
-    val newRoot = if (isLastSegmentFilename) {
-      Root.FileRoot(newFile, lastSegment.name)
+    val newRoot = if (lastSegment.isFileName) {
+      Root.FileRoot(current, lastSegment.name)
     } else {
-      Root.DirRoot(newFile)
+      Root.DirRoot(current)
     }
 
-    return ExternalFile(
-      appContext,
-      newRoot
-    )
+    return Result.success(ExternalFile(appContext, newRoot))
   }
 
   /**
@@ -147,31 +134,17 @@ open class ExternalFileManager(
    * whether it already exists: one IPC call. Only use this when [parentDir] is known to not contain
    * [segment], otherwise the provider creates a "name (1)" duplicate.
    * */
-  internal fun createNew(parentDir: AbstractFile, segment: Segment): ExternalFile? {
+  internal fun createNewOrError(parentDir: AbstractFile, segment: Segment): Result<ExternalFile> {
     check(parentDir.getFileSegments().isEmpty()) { "createNew() parentDir must not have segments" }
-    checkFileNames(parentDir, listOf(segment.name))
+    invalidFileName(parentDir, listOf(segment.name))
+      ?.let { error -> return Result.failure(error) }
+
     val parent = parentDir.getFileRoot<CachingDocumentFile>().holder
-
-    val mimeType = if (segment.isFileName) {
-      mimeTypeMap.getMimeFromFilename(segment.name)
-    } else {
-      DocumentsContract.Document.MIME_TYPE_DIR
-    }
-
-    val newUri = DocumentsContract.createDocument(
-      appContext.contentResolver,
-      parent.uri(),
-      mimeType,
-      segment.name
-    )
-
-    if (newUri == null) {
-      Log.e(TAG, "createNew() createDocument returned null, parent = ${parent.uri()}, name = ${segment.name}")
-      return null
-    }
+    val newUri = createDocumentOrError(parent, segment)
+      .getOrElse { error -> return Result.failure(error) }
 
     val documentFile = toDocumentFile(newUri, segment)
-      ?: return null
+      ?: return Result.failure(FsafException.Failed("Couldn't create a DocumentFile out of $newUri"))
 
     val newRoot: Root<CachingDocumentFile> = if (segment.isFileName) {
       Root.FileRoot(CachingDocumentFile(appContext, documentFile), segment.name)
@@ -179,7 +152,7 @@ open class ExternalFileManager(
       Root.DirRoot(CachingDocumentFile(appContext, documentFile))
     }
 
-    return ExternalFile(appContext, newRoot)
+    return Result.success(ExternalFile(appContext, newRoot))
   }
 
   override fun exists(file: AbstractFile): Boolean = resolve(file) != null
@@ -208,189 +181,163 @@ open class ExternalFileManager(
     return file.getFullPath().splitIntoSegments()
   }
 
-  override fun delete(file: AbstractFile): Boolean {
-    val documentFile = resolve(file)
+  override fun deleteOrError(file: AbstractFile): Result<Unit> {
+    val document = resolveOrError(file)
+      .getOrElse { error -> return Result.failure(error) }
       // Already deleted
-      ?: return true
+      ?: return Result.success(Unit)
 
-    return documentFile.delete()
+    return deleteDocumentOrError(document.uri())
   }
 
-  override fun deleteContent(dir: AbstractFile): Boolean {
-    val documentFile = resolve(dir)
-      ?: return false
+  override fun deleteContentOrError(dir: AbstractFile): Result<Unit> {
+    val document = resolveOrError(dir)
+      .getOrElse { error -> return Result.failure(error) }
+      ?: return Result.failure(FsafException.NotFound(dir.getFullPath()))
 
-    if (!documentFile.isDirectory()) {
-      Log.e(TAG, "deleteContent() Only directories are supported (files can't have contents anyway)")
-      return false
+    if (!document.isDirectory()) {
+      return Result.failure(FsafException.NotADirectory(document.uri().toString()))
     }
 
-    val filesInDirectory = SAFHelper.listFilesFast(appContext, documentFile.uri(), false)
+    val children = SAFHelper.listFilesOrError(appContext, document.uri())
+      .getOrElse { error -> return Result.failure(error) }
 
-    // This may delete only some files and leave other but at least you will know that something
-    // went wrong (just don't forget to check the result)
-    return filesInDirectory.all { file -> file.delete() }
-  }
-
-  override fun getInputStream(file: AbstractFile): InputStream? {
-    val uri = fileUriForStream(file, "getInputStream()")
-      ?: return null
-
-    return openStream("getInputStream()", uri) {
-      appContext.contentResolver.openInputStream(uri)
+    for (child in children) {
+      deleteDocumentOrError(child.uri())
+        .onFailure { error -> return Result.failure(error) }
     }
+
+    return Result.success(Unit)
   }
 
-  override fun getOutputStream(file: AbstractFile): OutputStream? {
-    val uri = fileUriForStream(file, "getOutputStream()")
-      ?: return null
+  override fun getInputStreamOrError(file: AbstractFile): Result<InputStream> {
+    val uri = fileUriForStreamOrError(file)
+      .getOrElse { error -> return Result.failure(error) }
 
-    return openStream("getOutputStream()", uri) {
-      // "wt" because plain "w" (the default) doesn't truncate the file on some providers
-      appContext.contentResolver.openOutputStream(uri, "wt")
-    }
+    return openOrError(uri) { appContext.contentResolver.openInputStream(uri) }
   }
 
-  override fun getName(file: AbstractFile): String? {
+  override fun getOutputStreamOrError(file: AbstractFile): Result<OutputStream> {
+    val uri = fileUriForStreamOrError(file)
+      .getOrElse { error -> return Result.failure(error) }
+
+    // "wt" because plain "w" (the default) doesn't truncate the file on some providers
+    return openOrError(uri) { appContext.contentResolver.openOutputStream(uri, "wt") }
+  }
+
+  override fun getNameOrError(file: AbstractFile): Result<String> {
     val segments = file.getFileSegments()
     if (segments.isNotEmpty() && segments.last().isFileName) {
-      return segments.last().name
+      return Result.success(segments.last().name)
     }
 
     if (segments.isEmpty()) {
-      return file.getFileRoot<CachingDocumentFile>().holder.name()
+      val holder = file.getFileRoot<CachingDocumentFile>().holder
+      val name = holder.name()
+        ?: return Result.failure(FsafException.NotFound(holder.uri().toString()))
+
+      return Result.success(name)
     }
 
-    val documentFile = resolve(file)
-      ?: throw IllegalStateException("getName() file does not exist, path = ${file.getFullPath()}")
+    val document = resolveOrError(file)
+      .getOrElse { error -> return Result.failure(error) }
+      ?: return Result.failure(FsafException.NotFound(file.getFullPath()))
 
-    return documentFile.name()
+    val name = document.name()
+      ?: return Result.failure(FsafException.Failed("The provider returned no name for ${document.uri()}"))
+
+    return Result.success(name)
   }
 
-  override fun flattenSegments(file: AbstractFile): AbstractFile? {
+  override fun flattenSegmentsOrError(file: AbstractFile): Result<AbstractFile?> {
     val segments = file.getFileSegments()
     if (segments.isEmpty()) {
       // File already has no segments, nothing to do
-      return file
+      return Result.success(file)
     }
 
-    val documentFile = findDeep(file.getFileRoot<CachingDocumentFile>().holder, segments)
-      ?: return null
-
-    return toExternalFile(documentFile)
+    return findDeepOrError(file.getFileRoot<CachingDocumentFile>().holder, segments)
+      .map { document -> document?.let { toExternalFile(it) } }
   }
 
-  override fun findFile(dir: AbstractFile, fileName: String): ExternalFile? {
-    val root = dir.getFileRoot<CachingDocumentFile>()
-    val segments = dir.getFileSegments()
-
+  override fun findFileOrError(dir: AbstractFile, fileName: String): Result<AbstractFile?> {
     if (dir.isFileHandle()) {
       // Like java.io.File: a file has no children
-      return null
+      return Result.success(null)
     }
 
-    val documentFile = findDeep(root.holder, segments + DirectorySegment(fileName))
-      ?: return null
-
-    return toExternalFile(documentFile)
+    val root = dir.getFileRoot<CachingDocumentFile>()
+    return findDeepOrError(root.holder, dir.getFileSegments() + DirectorySegment(fileName))
+      .map { document -> document?.let { toExternalFile(it) } }
   }
 
   override fun getLength(file: AbstractFile): Long = resolve(file)?.length() ?: 0L
 
-  override fun listFiles(dir: AbstractFile): List<ExternalFile> {
-    val root = dir.getFileRoot<CachingDocumentFile>()
+  override fun listFilesOrError(dir: AbstractFile): Result<List<AbstractFile>> {
     if (dir.isFileHandle()) {
       // Like java.io.File: a file has no children
-      return emptyList()
+      return Result.success(emptyList())
     }
 
     val dirUri = if (dir.getFileSegments().isEmpty()) {
-      // Listing a directory that doesn't exist just returns nothing, no need to check first
-      root.holder.uri()
+      // Listing a directory that doesn't exist fails by itself, no need to check first
+      dir.getFileRoot<CachingDocumentFile>().holder.uri()
     } else {
-      resolve(dir)?.uri()
-        ?: return emptyList()
+      val document = resolveOrError(dir)
+        .getOrElse { error -> return Result.failure(error) }
+        ?: return Result.failure(FsafException.NotFound(dir.getFullPath()))
+
+      if (!document.isDirectory()) {
+        return Result.success(emptyList())
+      }
+
+      document.uri()
     }
 
-    return SAFHelper.listFilesFast(appContext, dirUri, false)
-      .map { snapshotFile -> toExternalFile(snapshotFile) }
+    return SAFHelper.listFilesOrError(appContext, dirUri)
+      .map { documents -> documents.map { document -> toExternalFile(document) } }
   }
 
   override fun lastModified(file: AbstractFile): Long {
     return resolve(file)?.lastModified() ?: 0L
   }
 
-  override fun getParcelFileDescriptor(
+  override fun getParcelFileDescriptorOrError(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode
-  ): ParcelFileDescriptor? {
-    val uri = if (file.getFileSegments().isEmpty()) {
-      file.getFileRoot<CachingDocumentFile>().holder.uri()
-    } else {
-      val documentFile = resolve(file)
-      if (documentFile == null) {
-        Log.e(TAG, "getParcelFileDescriptor() file does not exist, path = ${file.getFullPath()}")
-        return null
-      }
+  ): Result<ParcelFileDescriptor> {
+    val uri = fileUriForStreamOrError(file)
+      .getOrElse { error -> return Result.failure(error) }
 
-      documentFile.uri()
-    }
-
-    return appContext.contentResolver.openFileDescriptor(uri, fileDescriptorMode.mode)
+    return openOrError(uri) { appContext.contentResolver.openFileDescriptor(uri, fileDescriptorMode.mode) }
   }
 
-  override fun <T> withFileDescriptor(
+  override fun <T> withFileDescriptorOrError(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode,
-    func: (FileDescriptor) -> T?
-  ): T? {
-    if (isDirectory(file)) {
-      Log.e(TAG, "withFileDescriptor() only works with files ")
-      return null
-    }
-
-    val parcelFileDescriptor = getParcelFileDescriptor(file, fileDescriptorMode)
-      ?: throw IllegalStateException(
-        "withFileDescriptor() Could not get ParcelFileDescriptor for ${file.getFullPath()}"
-      )
-
-    return parcelFileDescriptor.use { pfd -> func(pfd.fileDescriptor) }
+    func: (FileDescriptor) -> T
+  ): Result<T> {
+    // map(), not mapCatching(): exceptions thrown by func are the caller's
+    return getParcelFileDescriptorOrError(file, fileDescriptorMode)
+      .map { parcelFileDescriptor -> parcelFileDescriptor.use { pfd -> func(pfd.fileDescriptor) } }
   }
 
   /**
    * Creates [segment] inside [parent]. Must be called under [CreateLocks] after making sure it
    * doesn't exist yet.
    * */
-  private fun createChild(parent: CachingDocumentFile, segment: Segment): CachingDocumentFile? {
-    val mimeType = if (segment.isFileName) {
-      mimeTypeMap.getMimeFromFilename(segment.name)
-    } else {
-      DocumentsContract.Document.MIME_TYPE_DIR
-    }
-
-    val newUri = DocumentsContract.createDocument(
-      appContext.contentResolver,
-      parent.uri(),
-      mimeType,
-      segment.name
-    )
-
-    if (newUri == null) {
-      Log.e(
-        TAG, "create() DocumentsContract.createDocument returned null, " +
-          "file.uri = ${parent.uri()}, segment.name = ${segment.name}"
-      )
-      return null
-    }
+  private fun createChildOrError(parent: CachingDocumentFile, segment: Segment): Result<CachingDocumentFile> {
+    val newUri = createDocumentOrError(parent, segment)
+      .getOrElse { error -> return Result.failure(error) }
 
     if (isPathBased(parent) && wasRenamedByProvider(parent, segment, newUri)) {
       // Another process created the same name at the same time and the provider gave ours a
       // "name (1)" name. Use theirs and get rid of ours.
-      val existing = findChild(parent, segment.name)
+      val existing = findChildOrError(parent, segment.name).getOrNull()
       if (existing != null) {
         Log.w(TAG, "create() ${segment.name} was created concurrently by someone else, using theirs")
-        DocumentsContract.deleteDocument(appContext.contentResolver, newUri)
-        return existing
+        deleteDocumentOrError(newUri)
+        return Result.success(existing)
       }
 
       // Otherwise the provider changed the name for its own reasons (e.g. characters it doesn't
@@ -398,13 +345,30 @@ open class ExternalFileManager(
     }
 
     val createdFile = toDocumentFile(newUri, segment)
+      ?: return Result.failure(FsafException.Failed("Couldn't create a DocumentFile out of $newUri"))
 
-    if (createdFile == null) {
-      Log.e(TAG, "create() Couldn't create DocumentFile out of uri, directoryUri = ${newUri}")
-      return null
+    return Result.success(CachingDocumentFile(appContext, createdFile))
+  }
+
+  private fun createDocumentOrError(parent: CachingDocumentFile, segment: Segment): Result<Uri> {
+    val mimeType = if (segment.isFileName) {
+      mimeTypeMap.getMimeFromFilename(segment.name)
+    } else {
+      DocumentsContract.Document.MIME_TYPE_DIR
     }
 
-    return CachingDocumentFile(appContext, createdFile)
+    return fsafCatching(parent.uri().toString()) {
+      DocumentsContract.createDocument(appContext.contentResolver, parent.uri(), mimeType, segment.name)
+        ?: throw FsafException.Failed("The provider didn't create ${segment.name} in ${parent.uri()}")
+    }
+  }
+
+  private fun deleteDocumentOrError(uri: Uri): Result<Unit> {
+    return fsafCatching(uri.toString()) {
+      if (!DocumentsContract.deleteDocument(appContext.contentResolver, uri)) {
+        throw FsafException.Failed("The provider didn't delete $uri")
+      }
+    }
   }
 
   /**
@@ -423,10 +387,6 @@ open class ExternalFileManager(
     }
   }
 
-  /**
-   * Looks the file up on the provider with fresh info (one query for path-based providers, one
-   * directory listing per segment otherwise). Returns null if it does not exist.
-   * */
   /**
    * True if [file] is strictly inside [dir] (anywhere below it). For path-based document ids this is
    * decided from the ids alone. For opaque ids the provider is asked for [file]'s path
@@ -564,13 +524,13 @@ open class ExternalFileManager(
   }
 
   /**
-   * Throws [InvalidFileNameException] if [dir]'s provider would change any of [names] when creating
-   * them (see [fatFileNameAuthorities]).
+   * [FsafException.InvalidFileName] if [dir]'s provider would change any of [names] when creating
+   * them (see [fatFileNameAuthorities]), null if they're fine.
    * */
-  internal fun checkFileNames(dir: AbstractFile, names: Collection<String>) {
+  internal fun invalidFileName(dir: AbstractFile, names: Collection<String>): FsafException.InvalidFileName? {
     val authority = dir.getFileRoot<CachingDocumentFile>().holder.uri().authority
     if (authority !in fatFileNameAuthorities) {
-      return
+      return null
     }
 
     for (name in names) {
@@ -580,94 +540,80 @@ open class ExternalFileManager(
           if (ch.isISOControl()) "\\u%04x".format(ch.code) else "'$ch'"
         }
 
-        throw InvalidFileNameException(
+        return FsafException.InvalidFileName(
           name,
           "\"$name\" contains characters that $authority doesn't allow in file names ($shown)"
         )
       }
     }
+
+    return null
   }
 
   /**
    * Uri of [file] if it's a file. Neither existence nor permissions are checked here: opening the
    * stream checks both anyway, and checking them first would cost a query and a binder call to the
-   * system for every stream (see [openStream]).
+   * system for every stream (see [openOrError]).
    * */
-  private fun fileUriForStream(file: AbstractFile, caller: String): Uri? {
+  private fun fileUriForStreamOrError(file: AbstractFile): Result<Uri> {
     val root = file.getFileRoot<CachingDocumentFile>()
-    val segments = file.getFileSegments()
 
     val isFile: Boolean
     val uri: Uri
 
-    if (segments.isEmpty()) {
+    if (file.getFileSegments().isEmpty()) {
       // A document never changes its type, so the root knows whether it's a file (a FileRoot is one
       // by definition, asking a just created document would cost a query)
       isFile = root is Root.FileRoot || root.holder.isFile()
       uri = root.holder.uri()
     } else {
-      val documentFile = resolve(file)
-      if (documentFile == null) {
-        Log.e(TAG, "$caller file does not exist, path = ${file.getFullPath()}")
-        return null
-      }
+      val document = resolveOrError(file)
+        .getOrElse { error -> return Result.failure(error) }
+        ?: return Result.failure(FsafException.NotFound(file.getFullPath()))
 
-      isFile = documentFile.isFile()
-      uri = documentFile.uri()
+      isFile = document.isFile()
+      uri = document.uri()
     }
 
     if (!isFile) {
-      Log.e(TAG, "$caller not a file, uri = $uri")
-      return null
+      return Result.failure(FsafException.NotAFile(uri.toString()))
     }
 
-    return uri
+    return Result.success(uri)
   }
 
   /**
-   * Opens a stream with [open], returns null when the document doesn't exist (anymore) or the app
-   * has no permission for it.
+   * Opens a stream (or file descriptor) of [uri] with [open]. Fails with
+   * [FsafException.NotFound] when the document doesn't exist (anymore) and with
+   * [FsafException.NoPermission] when the app has no permission for it.
    * */
-  protected fun <T> openStream(caller: String, uri: Uri, open: () -> T?): T? {
-    return try {
-      open()
-    } catch (error: FileNotFoundException) {
-      Log.e(TAG, "$caller document does not exist, uri = $uri, error = ${error.message}")
-      null
-    } catch (error: SecurityException) {
-      Log.e(TAG, "$caller no permission, uri = $uri, error = ${error.message}")
-      null
-    } catch (error: IllegalArgumentException) {
-      // Some providers (e.g. ExternalStorageProvider) report unknown documents this way
-      Log.e(TAG, "$caller invalid document, uri = $uri, error = ${error.message}")
-      null
-    } catch (error: UnsupportedOperationException) {
-      Log.e(TAG, "$caller not supported by the provider, uri = $uri, error = ${error.message}")
-      null
+  protected fun <T : Any> openOrError(uri: Uri, open: () -> T?): Result<T> {
+    return fsafCatching(uri.toString()) {
+      open() ?: throw FsafException.Failed("The provider returned nothing for $uri")
     }
   }
 
-  private fun resolve(file: AbstractFile): SnapshotDocumentFile? {
-    val holder = file.getFileRoot<CachingDocumentFile>().holder
-    val segments = file.getFileSegments()
+  /**
+   * Looks the file up on the provider with fresh info (one query for path-based providers, one
+   * directory listing per segment otherwise). Succeeds with null if it does not exist.
+   * */
+  private fun resolveOrError(file: AbstractFile): Result<SnapshotDocumentFile?> {
+    return findDeepOrError(file.getFileRoot<CachingDocumentFile>().holder, file.getFileSegments())
+  }
 
+  /** [resolveOrError] for queries, which treat any failure as "doesn't exist" */
+  private fun resolve(file: AbstractFile): SnapshotDocumentFile? = resolveOrError(file).getOrNull()
+
+  private fun findDeepOrError(parent: CachingDocumentFile, segments: List<Segment>): Result<SnapshotDocumentFile?> {
     if (segments.isEmpty()) {
-      return SAFHelper.queryDocument(appContext, holder.uri())
+      return SAFHelper.queryDocumentOrError(appContext, parent.uri())
     }
 
-    return findDeep(holder, segments)
+    return SAFHelper.findDeepFileOrError(appContext, parent.uri(), segments, pathBasedDocumentIdAuthorities)
   }
 
-  private fun findDeep(parent: CachingDocumentFile, segments: List<Segment>): SnapshotDocumentFile? {
-    if (segments.isEmpty()) {
-      return SAFHelper.queryDocument(appContext, parent.uri())
-    }
-
-    return SAFHelper.findDeepFile(appContext, parent.uri(), segments, pathBasedDocumentIdAuthorities)
-  }
-
-  private fun findChild(parent: CachingDocumentFile, name: String): SnapshotDocumentFile? {
-    return findDeep(parent, listOf(DirectorySegment(name)))
+  private fun findChildOrError(parent: CachingDocumentFile, name: String): Result<SnapshotDocumentFile?> {
+    return findDeepOrError(parent, listOf(DirectorySegment(name)))
   }
 
   private fun isPathBased(file: CachingDocumentFile): Boolean {

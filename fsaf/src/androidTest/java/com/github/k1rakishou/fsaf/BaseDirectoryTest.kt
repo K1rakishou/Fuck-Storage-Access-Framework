@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.github.k1rakishou.fsaf
 
 import android.net.Uri

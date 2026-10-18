@@ -1,7 +1,8 @@
 package com.github.k1rakishou.fsaf.manager
 
 import android.content.Context
-import android.util.Log
+import android.provider.DocumentsContract
+import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.FastFileSearchTree
 import com.github.k1rakishou.fsaf.FastFileSearchTreeNode
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
@@ -12,6 +13,7 @@ import com.github.k1rakishou.fsaf.file.Root
 import com.github.k1rakishou.fsaf.file.Segment
 import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 import com.github.k1rakishou.fsaf.util.SAFHelper
+import com.github.k1rakishou.fsaf.util.fsafCatching
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.ArrayDeque
@@ -73,31 +75,31 @@ class SnapshotFileManager(
   }
 
   @Synchronized
-  override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, emptyList())
+  override fun createOrError(baseDir: AbstractFile): Result<ExternalFile> {
+    return createOrError(baseDir, emptyList())
   }
 
   @Synchronized
-  override fun create(baseDir: AbstractFile, segments: List<Segment>): ExternalFile? {
-    val createdFile = super.create(baseDir, segments)
-      ?: return null
+  override fun createOrError(baseDir: AbstractFile, segments: List<Segment>): Result<ExternalFile> {
+    val createdFile = super.createOrError(baseDir, segments)
+      .getOrElse { error -> return Result.failure(error) }
 
-    // Same semantics as ExternalFileManager.create(): baseDir's own segments + segments, relative
-    // to baseDir's root
+    // Same semantics as ExternalFileManager.createOrError(): baseDir's own segments + segments,
+    // relative to baseDir's root
     val rootKey = keyOfRoot(baseDir)
-      ?: return createdFile
+      ?: return Result.success(createdFile)
 
     @Suppress("NAME_SHADOWING")
     val segments = baseDir.getFileSegments() + segments
     if (segments.isEmpty()) {
-      return createdFile
+      return Result.success(createdFile)
     }
 
     // Intermediate directories may have been created too, make sure they are all known
     for (depth in 1 until segments.size) {
       val prefixKey = rootKey + segments.take(depth).map { segment -> segment.name }
       if (fastFileSearchTree.findSegment(prefixKey) == null) {
-        val intermediate = super.flattenSegments(baseDir.cloneWithRootOnly(segments.take(depth)))
+        val intermediate = super.flattenSegmentsOrError(baseDir.cloneWithRootOnly(segments.take(depth))).getOrNull()
           ?: continue
 
         insert(prefixKey, intermediate.getFileRoot<CachingDocumentFile>().holder)
@@ -105,7 +107,7 @@ class SnapshotFileManager(
     }
 
     insert(rootKey + segments.map { segment -> segment.name }, createdFile.getFileRoot<CachingDocumentFile>().holder)
-    return createdFile
+    return Result.success(createdFile)
   }
 
   @Synchronized
@@ -128,131 +130,138 @@ class SnapshotFileManager(
   }
 
   @Synchronized
-  override fun delete(file: AbstractFile): Boolean {
+  override fun deleteOrError(file: AbstractFile): Result<Unit> {
     val key = keyOf(file)
       // Not in the snapshot, so it's already gone (same as the other managers)
-      ?: return true
+      ?: return Result.success(Unit)
 
-    if (key.isEmpty()) {
-      // The snapshot root itself
-      return snapshotRoot.delete()
+    val cachedFile = if (key.isEmpty()) snapshotRoot else fastFileSearchTree.findSegment(key)
+    if (cachedFile == null) {
+      return Result.success(Unit)
     }
 
-    val cachedFile = fastFileSearchTree.findSegment(key)
-      ?: return true
+    deleteDocumentOrError(cachedFile)
+      .onFailure { error -> return Result.failure(error) }
 
-    if (!cachedFile.delete()) {
-      return false
+    if (key.isNotEmpty()) {
+      remove(key)
     }
 
-    remove(key)
-    return true
+    return Result.success(Unit)
   }
 
   @Synchronized
-  override fun deleteContent(dir: AbstractFile): Boolean {
+  override fun deleteContentOrError(dir: AbstractFile): Result<Unit> {
     val key = keyOf(dir)
-      ?: return true
+      ?: return Result.failure(FsafException.NotFound(dir.getFullPath()))
 
     val cachedDir = find(dir)
-    if (cachedDir != null && !cachedDir.isDirectory()) {
-      Log.e(
-        TAG,
-        "deleteContent() Only directories are supported (files can't have contents anyway)"
-      )
-      return false
-    }
+      ?: return Result.failure(FsafException.NotFound(dir.getFullPath()))
 
-    var allSuccess = true
+    if (!cachedDir.isDirectory()) {
+      return Result.failure(FsafException.NotADirectory(cachedDir.uri().toString()))
+    }
 
     // Only the direct children: deleting a directory deletes everything inside it
     for ((childKey, child) in children(key)) {
-      if (!child.delete()) {
-        allSuccess = false
-        continue
-      }
+      deleteDocumentOrError(child)
+        .onFailure { error -> return Result.failure(error) }
 
       remove(childKey)
     }
 
-    // This may delete only some files and leave other but at least you will know that something
-    // went wrong (just don't forget to check the result)
-    return allSuccess
+    return Result.success(Unit)
   }
 
   @Synchronized
-  override fun getInputStream(file: AbstractFile): InputStream? {
-    val cachedFile = find(file)
-    if (cachedFile == null) {
-      Log.e(TAG, "getInputStream() file is not in the snapshot, path = ${file.getFullPath()}")
-      return null
-    }
+  override fun getInputStreamOrError(file: AbstractFile): Result<InputStream> {
+    val cachedFile = cachedFileOrError(file)
+      .getOrElse { error -> return Result.failure(error) }
 
-    if (!cachedFile.isFile()) {
-      Log.e(TAG, "getInputStream() cachedFile is not a file, uri = ${cachedFile.uri()}")
-      return null
-    }
-
-    // No permission check first, opening checks it anyway (see openStream)
-    return openStream("getInputStream()", cachedFile.uri()) {
+    // No permission check first, opening checks it anyway (see openOrError)
+    return openOrError(cachedFile.uri()) {
       appContext.contentResolver.openInputStream(cachedFile.uri())
     }
   }
 
   @Synchronized
-  override fun getOutputStream(file: AbstractFile): OutputStream? {
-    val cachedFile = find(file)
-    if (cachedFile == null) {
-      Log.e(TAG, "getOutputStream() file is not in the snapshot, path = ${file.getFullPath()}")
-      return null
-    }
+  override fun getOutputStreamOrError(file: AbstractFile): Result<OutputStream> {
+    val cachedFile = cachedFileOrError(file)
+      .getOrElse { error -> return Result.failure(error) }
 
-    if (!cachedFile.isFile()) {
-      Log.e(TAG, "getOutputStream() cachedFile is not a file, uri = ${cachedFile.uri()}")
-      return null
-    }
-
-    // No permission check first, opening checks it anyway (see openStream)
-    return openStream("getOutputStream()", cachedFile.uri()) {
+    // No permission check first, opening checks it anyway (see openOrError)
+    return openOrError(cachedFile.uri()) {
       // "wt" because plain "w" (the default) doesn't truncate the file on some providers
       appContext.contentResolver.openOutputStream(cachedFile.uri(), "wt")
     }
   }
 
   @Synchronized
-  override fun getName(file: AbstractFile): String? = find(file)?.name()
+  override fun getNameOrError(file: AbstractFile): Result<String> {
+    val name = find(file)?.name()
+      ?: return Result.failure(FsafException.NotFound(file.getFullPath()))
 
-  @Synchronized
-  override fun flattenSegments(file: AbstractFile): AbstractFile? {
-    if (file.getFileSegments().isEmpty()) {
-      return file
-    }
-
-    return find(file)?.let { cachedFile -> toExternalFile(cachedFile) }
+    return Result.success(name)
   }
 
   @Synchronized
-  override fun findFile(dir: AbstractFile, fileName: String): ExternalFile? {
-    val key = keyOf(dir)
-      ?: return null
+  override fun flattenSegmentsOrError(file: AbstractFile): Result<AbstractFile?> {
+    if (file.getFileSegments().isEmpty()) {
+      return Result.success(file)
+    }
 
-    return fastFileSearchTree.findSegment(key + fileName)
-      ?.let { cachedFile -> toExternalFile(cachedFile) }
+    return Result.success(find(file)?.let { cachedFile -> toExternalFile(cachedFile) })
+  }
+
+  @Synchronized
+  override fun findFileOrError(dir: AbstractFile, fileName: String): Result<AbstractFile?> {
+    val key = keyOf(dir)
+      ?: return Result.success(null)
+
+    return Result.success(fastFileSearchTree.findSegment(key + fileName)?.let { cachedFile -> toExternalFile(cachedFile) })
   }
 
   @Synchronized
   override fun getLength(file: AbstractFile): Long = find(file)?.length() ?: 0L
 
   @Synchronized
-  override fun listFiles(dir: AbstractFile): List<ExternalFile> {
-    val key = keyOf(dir)
-      ?: return emptyList()
+  override fun listFilesOrError(dir: AbstractFile): Result<List<AbstractFile>> {
+    if (dir.isFileHandle()) {
+      return Result.success(emptyList())
+    }
 
-    return children(key).map { (_, cachedFile) -> toExternalFile(cachedFile) }
+    val key = keyOf(dir)
+      ?: return Result.failure(FsafException.NotFound(dir.getFullPath()))
+
+    if (key.isNotEmpty() && fastFileSearchTree.findSegment(key) == null) {
+      return Result.failure(FsafException.NotFound(dir.getFullPath()))
+    }
+
+    return Result.success(children(key).map { (_, cachedFile) -> toExternalFile(cachedFile) })
   }
 
   @Synchronized
   override fun lastModified(file: AbstractFile): Long = find(file)?.lastModified() ?: 0L
+
+  /** The snapshot's entry for [file] if it's a file */
+  private fun cachedFileOrError(file: AbstractFile): Result<CachingDocumentFile> {
+    val cachedFile = find(file)
+      ?: return Result.failure(FsafException.NotFound(file.getFullPath()))
+
+    if (!cachedFile.isFile()) {
+      return Result.failure(FsafException.NotAFile(cachedFile.uri().toString()))
+    }
+
+    return Result.success(cachedFile)
+  }
+
+  private fun deleteDocumentOrError(cachedFile: CachingDocumentFile): Result<Unit> {
+    return fsafCatching(cachedFile.uri().toString()) {
+      if (!DocumentsContract.deleteDocument(appContext.contentResolver, cachedFile.uri())) {
+        throw FsafException.Failed("The provider didn't delete ${cachedFile.uri()}")
+      }
+    }
+  }
 
   /**
    * Key of [file] relative to the snapshot root ([] for the root itself), or null if [file] is not
@@ -348,9 +357,5 @@ class SnapshotFileManager(
       appContext,
       innerRoot
     )
-  }
-
-  companion object {
-    private const val TAG = "SnapshotFileManager"
   }
 }

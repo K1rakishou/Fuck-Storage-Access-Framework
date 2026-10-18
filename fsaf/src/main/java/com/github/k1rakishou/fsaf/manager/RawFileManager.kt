@@ -1,11 +1,12 @@
 package com.github.k1rakishou.fsaf.manager
 
 import android.os.ParcelFileDescriptor
-import android.util.Log
+import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.extensions.appendMany
 import com.github.k1rakishou.fsaf.extensions.extension
 import com.github.k1rakishou.fsaf.file.*
 import com.github.k1rakishou.fsaf.util.FSAFUtils
+import com.github.k1rakishou.fsaf.util.fsafCatching
 import java.io.*
 
 /**
@@ -13,93 +14,90 @@ import java.io.*
  * */
 class RawFileManager : BaseFileManager {
 
-  override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, emptyList())
+  override fun createOrError(baseDir: AbstractFile): Result<RawFile> {
+    return createOrError(baseDir, emptyList())
   }
 
   /**
    * Creates [baseDir] (including its own segments) with [segments] appended to it.
    * */
-  override fun create(baseDir: AbstractFile, segments: List<Segment>): RawFile? {
+  override fun createOrError(baseDir: AbstractFile, segments: List<Segment>): Result<RawFile> {
     val root = baseDir.getFileRoot<File>()
     val allSegments = baseDir.getFileSegments() + segments
 
     if (allSegments.isEmpty()) {
-      if (exists(baseDir)) {
-        return baseDir as RawFile
-      }
-
-      val rootFile = baseDir.getFileRoot<File>().holder
-      check(baseDir.getFullPath() == rootFile.absolutePath) {
-        "baseDir (${baseDir.getFullPath()}) != rootFile (${rootFile.absolutePath})"
-      }
-
-      check(!rootFile.exists()) {
-        "exists(baseDir) returned false, but rootFile (${rootFile.absolutePath}) actually exists!"
-      }
-
-      // Hacky but there is no other way since there are no segments
-      if (rootFile.name.extension() != null) {
-        if (rootFile.createNewFile()) {
-          return baseDir as RawFile
-        }
-
-        Log.e(TAG, "create() Couldn't create root file")
-        return null
-      } else {
-        if (rootFile.mkdirs()) {
-          return baseDir as RawFile
-        }
-
-        Log.e(TAG, "create() Couldn't create root directory")
-        return null
-      }
+      return createRoot(baseDir as RawFile)
     }
 
-    check(root !is Root.FileRoot) {
-      "create() root is already FileRoot, cannot append anything anymore, " +
-        "root = ${root.holder.absolutePath}, " +
-        "segments = ${allSegments.joinToString()}"
+    if (root is Root.FileRoot) {
+      return Result.failure(FsafException.NotADirectory(root.holder.absolutePath))
     }
 
     var newFile = root.holder
-    for (segment in allSegments) {
+    for ((index, segment) in allSegments.withIndex()) {
       newFile = File(newFile, segment.name)
+      val isLast = index == allSegments.lastIndex
 
-      // createNewFile()/mkdir() return false when another thread created it in the meantime,
-      // which is fine as long as it's there now
-      if (segment.isFileName) {
-        if (!newFile.exists() && !newFile.createNewFile() && !newFile.isFile) {
-          Log.e(TAG, "create() Could not create a new file, path = " + newFile.absolutePath)
-          return null
-        }
-      } else {
-        if (!newFile.exists() && !newFile.mkdir() && !newFile.isDirectory) {
-          Log.e(TAG, "create() Could not create a new directory, path = " + newFile.absolutePath)
-          return null
-        }
+      val created = fsafCatching(newFile.absolutePath) {
+        // createNewFile()/mkdir() return false when another thread created it in the meantime,
+        // which is fine as long as it's there now
+        if (segment.isFileName) newFile.createNewFile() else newFile.mkdir()
+      }.getOrElse { error -> return Result.failure(error) }
+
+      if (!created && !newFile.exists()) {
+        return Result.failure(FsafException.Failed("Couldn't create ${newFile.absolutePath}"))
       }
 
-      if (segment.isFileName) {
-        return RawFile(
-          Root.FileRoot(newFile, segment.name)
-        )
+      if (!isLast && !newFile.isDirectory) {
+        return Result.failure(FsafException.NotADirectory(newFile.absolutePath))
+      }
+
+      if (isLast && segment.isFileName && !newFile.isFile) {
+        return Result.failure(FsafException.NotAFile(newFile.absolutePath))
+      }
+
+      if (isLast && !segment.isFileName && !newFile.isDirectory) {
+        return Result.failure(FsafException.NotADirectory(newFile.absolutePath))
       }
     }
 
-    return RawFile(
+    val lastSegment = allSegments.last()
+    val newRoot = if (lastSegment.isFileName) {
+      Root.FileRoot(newFile, lastSegment.name)
+    } else {
       Root.DirRoot(newFile)
-    )
+    }
+
+    return Result.success(RawFile(newRoot))
+  }
+
+  /** Creates a root without segments: a file if its name has an extension, a directory otherwise */
+  private fun createRoot(baseDir: RawFile): Result<RawFile> {
+    val rootFile = baseDir.getFileRoot<File>().holder
+    if (rootFile.exists()) {
+      return Result.success(baseDir)
+    }
+
+    // Hacky but there is no other way since there are no segments
+    val created = fsafCatching(rootFile.absolutePath) {
+      if (rootFile.name.extension() != null) rootFile.createNewFile() else rootFile.mkdirs()
+    }.getOrElse { error -> return Result.failure(error) }
+
+    if (!created && !rootFile.exists()) {
+      return Result.failure(FsafException.Failed("Couldn't create ${rootFile.absolutePath}"))
+    }
+
+    return Result.success(baseDir)
   }
 
   /**
-   * Creates [segment] directly inside [parentDir] (which must not have segments). Same as [create]
-   * for raw files (checking costs nothing there), exists for symmetry with
-   * [ExternalFileManager.createNew].
+   * Creates [segment] directly inside [parentDir] (which must not have segments). Same as
+   * [createOrError] for raw files (checking costs nothing there), exists for symmetry with
+   * [ExternalFileManager.createNewOrError].
    * */
-  internal fun createNew(parentDir: AbstractFile, segment: Segment): RawFile? {
+  internal fun createNewOrError(parentDir: AbstractFile, segment: Segment): Result<RawFile> {
     check(parentDir.getFileSegments().isEmpty()) { "createNew() parentDir must not have segments" }
-    return create(parentDir, listOf(segment))
+    return createOrError(parentDir, listOf(segment))
   }
 
   override fun exists(file: AbstractFile): Boolean =
@@ -122,120 +120,82 @@ class RawFileManager : BaseFileManager {
       .split(File.separatorChar)
   }
 
-  override fun delete(file: AbstractFile): Boolean {
-    if (!exists(file)) {
-      return true
-    }
-
+  override fun deleteOrError(file: AbstractFile): Result<Unit> {
     val javaFile = toFile(file.clone())
-    if (javaFile.isFile) {
-      return javaFile.delete()
+    if (!javaFile.exists()) {
+      return Result.success(Unit)
     }
 
-    return FSAFUtils.deleteDirectory(javaFile, true)
+    val deleted = fsafCatching(javaFile.absolutePath) {
+      if (javaFile.isFile) javaFile.delete() else FSAFUtils.deleteDirectory(javaFile, true)
+    }.getOrElse { error -> return Result.failure(error) }
+
+    if (!deleted) {
+      return Result.failure(FsafException.Failed("Couldn't delete ${javaFile.absolutePath}"))
+    }
+
+    return Result.success(Unit)
   }
 
-  override fun deleteContent(dir: AbstractFile): Boolean {
+  override fun deleteContentOrError(dir: AbstractFile): Result<Unit> {
     val directory = toFile(dir.clone())
+    if (!directory.exists()) {
+      return Result.failure(FsafException.NotFound(directory.absolutePath))
+    }
+
     if (!directory.isDirectory) {
-      Log.e(TAG, "deleteContent() Only directories are supported (files can't have contents anyway)")
-      return false
+      return Result.failure(FsafException.NotADirectory(directory.absolutePath))
     }
 
-    return FSAFUtils.deleteDirectory(directory, false)
+    val deleted = fsafCatching(directory.absolutePath) { FSAFUtils.deleteDirectory(directory, false) }
+      .getOrElse { error -> return Result.failure(error) }
+
+    if (!deleted) {
+      return Result.failure(FsafException.Failed("Couldn't delete the contents of ${directory.absolutePath}"))
+    }
+
+    return Result.success(Unit)
   }
 
-  override fun getInputStream(file: AbstractFile): InputStream? {
-    val clonedFile = toFile(file.clone())
+  override fun getInputStreamOrError(file: AbstractFile): Result<InputStream> {
+    val javaFile = existingFileOrError(file, needsWrite = false)
+      .getOrElse { error -> return Result.failure(error) }
 
-    if (!clonedFile.exists()) {
-      Log.e(TAG, "getInputStream() file does not exist, path = ${clonedFile.absolutePath}")
-      return null
-    }
-
-    if (!clonedFile.isFile) {
-      Log.e(TAG, "getInputStream() file is not a file, path = ${clonedFile.absolutePath}")
-      return null
-    }
-
-    if (!clonedFile.canRead()) {
-      Log.e(TAG, "getInputStream() cannot read from file, path = ${clonedFile.absolutePath}")
-      return null
-    }
-
-    return clonedFile.inputStream()
+    return fsafCatching(javaFile.absolutePath) { javaFile.inputStream() }
   }
 
-  override fun getOutputStream(file: AbstractFile): OutputStream? {
-    val clonedFile = toFile(file.clone())
+  override fun getOutputStreamOrError(file: AbstractFile): Result<OutputStream> {
+    val javaFile = existingFileOrError(file, needsWrite = true)
+      .getOrElse { error -> return Result.failure(error) }
 
-    if (!clonedFile.exists()) {
-      Log.e(TAG, "getOutputStream() file does not exist, path = ${clonedFile.absolutePath}")
-      return null
-    }
-
-    if (!clonedFile.isFile) {
-      Log.e(TAG, "getOutputStream() file is not a file, path = ${clonedFile.absolutePath}")
-      return null
-    }
-
-    if (!clonedFile.canWrite()) {
-      Log.e(TAG, "getOutputStream() cannot write to file, path = ${clonedFile.absolutePath}")
-      return null
-    }
-
-    return clonedFile.outputStream()
+    return fsafCatching(javaFile.absolutePath) { javaFile.outputStream() }
   }
 
-  override fun getName(file: AbstractFile): String? {
-    return toFile(file.clone()).name
+  override fun getNameOrError(file: AbstractFile): Result<String> {
+    return Result.success(toFile(file.clone()).name)
   }
 
-  override fun flattenSegments(file: AbstractFile): AbstractFile? {
+  override fun flattenSegmentsOrError(file: AbstractFile): Result<AbstractFile?> {
     val resultFile = File(file.getFullPath())
     if (!resultFile.exists()) {
-      return null
+      return Result.success(null)
     }
 
-    val newRoot = if (resultFile.isFile) {
-      Root.FileRoot(resultFile, resultFile.name)
-    } else {
-      Root.DirRoot(resultFile)
-    }
-
-    return RawFile(
-      newRoot
-    )
+    return Result.success(toRawFile(resultFile))
   }
 
-  override fun findFile(dir: AbstractFile, fileName: String): RawFile? {
-    val root = dir.getFileRoot<File>()
-    val segments = dir.getFileSegments()
-
+  override fun findFileOrError(dir: AbstractFile, fileName: String): Result<AbstractFile?> {
     if (dir.isFileHandle()) {
       // Like java.io.File: a file has no children
-      return null
+      return Result.success(null)
     }
 
-    var copy = File(root.holder.absolutePath)
-    if (segments.isNotEmpty()) {
-      copy = copy.appendMany(segments.map { segment -> segment.name })
-    }
-
-    val resultFile = File(copy.absolutePath, fileName)
+    val resultFile = File(toFile(dir.clone()), fileName)
     if (!resultFile.exists()) {
-      return null
+      return Result.success(null)
     }
 
-    val newRoot = if (resultFile.isFile) {
-      Root.FileRoot(resultFile, resultFile.name)
-    } else {
-      Root.DirRoot(resultFile)
-    }
-
-    return RawFile(
-      newRoot
-    )
+    return Result.success(toRawFile(resultFile))
   }
 
   override fun getLength(file: AbstractFile): Long = toFile(file.clone()).length()
@@ -244,60 +204,88 @@ class RawFileManager : BaseFileManager {
     return toFile(file.clone()).lastModified()
   }
 
-  override fun listFiles(dir: AbstractFile): List<RawFile> {
+  override fun listFilesOrError(dir: AbstractFile): Result<List<AbstractFile>> {
     if (dir.isFileHandle()) {
       // Like java.io.File: a file has no children
-      return emptyList()
+      return Result.success(emptyList())
     }
 
-    val files = toFile(dir.clone()).listFiles()
-      ?: return emptyList()
+    val directory = toFile(dir.clone())
+    if (!directory.exists()) {
+      return Result.failure(FsafException.NotFound(directory.absolutePath))
+    }
+
+    if (!directory.isDirectory) {
+      return Result.success(emptyList())
+    }
+
+    val files = directory.listFiles()
+      // An existing directory that can't be listed
+      ?: return Result.failure(FsafException.NoPermission(directory.absolutePath))
 
     // Directories first. Partitioned rather than sorted: one isDirectory (a syscall) per file.
     val (directories, regularFiles) = files.partition { file -> file.isDirectory }
-    return directories.map { file -> RawFile(Root.DirRoot(file)) } +
-      regularFiles.map { file -> RawFile(Root.FileRoot(file, file.name)) }
+    return Result.success(
+      directories.map { file -> RawFile(Root.DirRoot(file)) } +
+        regularFiles.map { file -> RawFile(Root.FileRoot(file, file.name)) }
+    )
   }
 
-  override fun getParcelFileDescriptor(
+  override fun getParcelFileDescriptorOrError(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode
-  ): ParcelFileDescriptor? {
-    if (isDirectory(file)) {
-      Log.e(TAG, "getParcelFileDescriptor() only works with files ")
-      return null
+  ): Result<ParcelFileDescriptor> {
+    val javaFile = existingFileOrError(file, needsWrite = fileDescriptorMode != FileDescriptorMode.Read)
+      .getOrElse { error -> return Result.failure(error) }
+
+    return fsafCatching(javaFile.absolutePath) {
+      ParcelFileDescriptor.open(javaFile, ParcelFileDescriptor.parseMode(fileDescriptorMode.mode))
     }
-
-    val fileCopy = toFile(file.clone())
-
-    val mode = ParcelFileDescriptor.parseMode(fileDescriptorMode.mode)
-    return ParcelFileDescriptor.open(fileCopy, mode)
   }
 
-  override fun <T> withFileDescriptor(
+  override fun <T> withFileDescriptorOrError(
     file: AbstractFile,
     fileDescriptorMode: FileDescriptorMode,
-    func: (FileDescriptor) -> T?
-  ): T? {
-    if (isDirectory(file)) {
-      Log.e(TAG, "withFileDescriptor() only works with files ")
-      return null
-    }
+    func: (FileDescriptor) -> T
+  ): Result<T> {
+    val javaFile = existingFileOrError(file, needsWrite = fileDescriptorMode != FileDescriptorMode.Read)
+      .getOrElse { error -> return Result.failure(error) }
 
-    val fileCopy = toFile(file.clone())
-
-    return when (fileDescriptorMode) {
-      FileDescriptorMode.Read -> FileInputStream(fileCopy).use { fis -> func(fis.fd) }
-      FileDescriptorMode.Write -> FileOutputStream(fileCopy, false).use { fos -> func(fos.fd) }
-      FileDescriptorMode.WriteTruncate -> FileOutputStream(
-        fileCopy,
-        false
-      ).use { fos -> func(fos.fd) }
-      else -> {
-        throw NotImplementedError("withFileDescriptor() Not implemented for " +
-          "fileDescriptorMode = ${fileDescriptorMode.name}")
+    val stream = fsafCatching(javaFile.absolutePath) {
+      when (fileDescriptorMode) {
+        FileDescriptorMode.Read -> FileInputStream(javaFile)
+        FileDescriptorMode.Write,
+        FileDescriptorMode.WriteTruncate -> FileOutputStream(javaFile, false)
       }
+    }.getOrElse { error -> return Result.failure(error) }
+
+    // Exceptions thrown by func are the caller's
+    return Result.success(
+      stream.use {
+        when (stream) {
+          is FileInputStream -> func(stream.fd)
+          is FileOutputStream -> func(stream.fd)
+          else -> error("Unexpected stream $stream")
+        }
+      }
+    )
+  }
+
+  /** [file] as a java File if it exists, is a file and can be read (or written) */
+  private fun existingFileOrError(file: AbstractFile, needsWrite: Boolean): Result<File> {
+    val javaFile = toFile(file.clone())
+
+    return when {
+      !javaFile.exists() -> Result.failure(FsafException.NotFound(javaFile.absolutePath))
+      !javaFile.isFile -> Result.failure(FsafException.NotAFile(javaFile.absolutePath))
+      needsWrite && !javaFile.canWrite() -> Result.failure(FsafException.NoPermission(javaFile.absolutePath))
+      !needsWrite && !javaFile.canRead() -> Result.failure(FsafException.NoPermission(javaFile.absolutePath))
+      else -> Result.success(javaFile)
     }
+  }
+
+  private fun toRawFile(file: File): RawFile {
+    return if (file.isFile) RawFile(Root.FileRoot(file, file.name)) else RawFile(Root.DirRoot(file))
   }
 
   private fun toFile(file: AbstractFile): File {
@@ -309,9 +297,5 @@ class RawFileManager : BaseFileManager {
     } else {
       root.holder.appendMany(segments.map { segment -> segment.name })
     }
-  }
-
-  companion object {
-    private const val TAG = "RawFileManager"
   }
 }

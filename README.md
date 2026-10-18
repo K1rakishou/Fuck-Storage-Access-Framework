@@ -45,13 +45,12 @@ method which will return to you an Uri of the selected file:
 ```kotlin
 fileChooser.openChooseFileDialog(object : FileChooserCallback() {
     override fun onResult(uri: Uri) {
-      val externalFile = fileManager.fromUri(uri)
-      if (externalFile == null) {
-        println("Couldn't convert Uri to an ExternalFile")
+      val externalFile = fileManager.fromUriOrError(uri).getOrElse { error ->
+        println("Couldn't convert Uri to an ExternalFile: $error")
         return
       }
-      
-      println("name = ${fileManager.getName(externalFile)}")
+
+      println("name = ${fileManager.getNameOrError(externalFile).getOrNull()}")
     }
 
     override fun onCancel(reason: String) {
@@ -70,9 +69,8 @@ use the `FileChooser.openCreateFileDialog()` method:
 ```kotlin
 fileChooser.openCreateFileDialog("text.txt", object : FileCreateCallback() {
     override fun onResult(uri: Uri) {
-      val externalFile = fileManager.fromUri(uri)
-      if (externalFile == null) {
-        println("Couldn't convert Uri to an ExternalFile")
+      val externalFile = fileManager.fromUriOrError(uri).getOrElse { error ->
+        println("Couldn't convert Uri to an ExternalFile: $error")
         return
       }
 
@@ -190,7 +188,7 @@ standard file operations.
 It's pretty simple (especially when using Kotlin):
 
 ```kotlin
-val baseDirectory: AbstractFile = fileManager.newBaseDirectoryFile<TestBaseDirectory>()
+val baseDirectory: AbstractFile = fileManager.newBaseDirectoryFileOrError<TestBaseDirectory>().getOrThrow()
 ```
 
 This will instantiate a new `AbstractFile` class, but IT WILL NOT create anything on the disk yet. 
@@ -206,10 +204,10 @@ you can't create anything anymore with that path or an exception will be thrown.
 Now lets create a couple of directories and files:
 
 ```kotlin
-val file1: AbstractFile? = fileManager.create(baseDir, FileSegment("file1.txt"))
-val dir1: AbstractFile? = fileManager.create(baseDir, DirectorySegment("dir1"))
-val file2: AbstractFile? = fileManager.create(baseDir, DirectorySegment("dir1"), FileSegment("file2.txt"))
-val file3: AbstractFile? = fileManager.create(baseDir, DirectorySegment("dir1"), DirectorySegment("dir2"), FileSegment("file3.txt"))
+val file1: Result<AbstractFile> = fileManager.createOrError(baseDir, FileSegment("file1.txt"))
+val dir1: Result<AbstractFile> = fileManager.createOrError(baseDir, DirectorySegment("dir1"))
+val file2: Result<AbstractFile> = fileManager.createOrError(baseDir, DirectorySegment("dir1"), FileSegment("file2.txt"))
+val file3: Result<AbstractFile> = fileManager.createOrError(baseDir, DirectorySegment("dir1"), DirectorySegment("dir2"), FileSegment("file3.txt"))
 ```
 
 This will create `file1.txt` and `dir1` inside the base directory. Then it will create `file2.txt`
@@ -223,13 +221,39 @@ ROOT/dir1/file2.txt
 ROOT/dir1/dir2/file3.txt
 ```
 
-And that's it. There couple other overloaded versions of the `create()` (and even `createUnsafe()` if you
-know what you are doing) method you can find all of them in the `FileManager` class.
+And that's it. There couple other overloaded versions of the `createOrError()` (and even
+`createUnsafeOrError()` if you know what you are doing) method you can find all of them in the
+`FileManager` class.
+
+### Errors
+
+Operations that can fail for a reason outside of your app's control (the file is missing, the user
+revoked the permission, the provider refused, ...) return a Kotlin `Result`. Its failure is always an
+`FsafException`, which tells you why:
+
+```kotlin
+fileManager.getOutputStreamOrError(file)
+  .onSuccess { stream -> stream.use { it.write(data) } }
+  .onFailure { error ->
+    when (error) {
+      is FsafException.NotFound -> println("${error.path} doesn't exist")
+      is FsafException.NoPermission -> println("Access to ${error.path} was revoked")
+      is FsafException.InvalidFileName -> println("${error.fileName} can't be used as a name")
+      is FsafException.NotAFile, is FsafException.NotADirectory -> println("Wrong type: $error")
+      is FsafException.Failed -> println("Something else went wrong: $error")
+    }
+  }
+```
+
+Lookups where "not found" is a normal answer (`findFileOrError()`, `flattenSegmentsOrError()`)
+succeed with `null` instead. Plain queries (`exists()`, `isFile()`, `getLength()`, ...) return their
+value directly. The old functions that returned `null`/`false` (`create()`, `getInputStream()`, ...)
+still exist but are deprecated.
 
 ### Checking whether a base directory exists
 
 User may delete your base directory at any time! So you have to check whether it exists before doing 
-anything. Usually you want to do it before calling `FileManager.newBaseDirectoryFile()`. To check
+anything. Usually you want to do it before calling `FileManager.newBaseDirectoryFileOrError()`. To check
 whether a base directory exists use `FileMananger.baseDirectoryExists()` method.
 
 ### Forgetting and unregistering a base directory
@@ -241,9 +265,9 @@ to do that). Use `FileChooser.forgetSAFTree()` method to revoke any permissions 
 directory.
 After doing that you won't be able to access that directory anymore. So you might want to
 ask the user whether they want to copy the files from the old base directory to a new one. Fortunately,
-`FileManager` has API to do that (`FileManager.copyDirectoryWithContent()`).
+`FileManager` has API to do that (`FileManager.copyDirectoryWithContentOrError()`).
 You may even add an ability to delete files in the old base directory after copying them into a new one.
-And there is also API to do that (`FileManager.deleteContent()`). You should probably NOT DELETE the base
+And there is also API to do that (`FileManager.deleteContentOrError()`). You should probably NOT DELETE the base
 directory itself because it is a user-selected directory.
 
 After copying files and deleting old files you can also remove the base directory from the
@@ -251,12 +275,12 @@ After copying files and deleting old files you can also remove the base director
 
 ### Reading from/Writing to a file
 
-You can use `FileManager.withFileDescriptor()` method for that.
+You can use `FileManager.withFileDescriptorOrError()` method for that.
 It takes an `AbstractFile` (which must be a file not a directory!) a `FileDescriptorMode` which 
 describes what you want to do with a file (read/write/write truncate (because by default SAF won't truncate
 old file content)) and a lambda into which the `FileDescriptor` will be passed.
 
-Alternatively you can use `FileManager.getInputStream()` or `FileManager.getOutputStream()`.
+Alternatively you can use `FileManager.getInputStreamOrError()` or `FileManager.getOutputStreamOrError()`.
 
 ### Directory snapshot
 
