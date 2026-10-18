@@ -62,6 +62,22 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
+  fun B19_create_ofExistingFileWithoutSegments_returnsIt() {
+    env.createOnDisk("file.txt", "content")
+    val file = if (backend.isSaf) {
+      fm.flattenSegments(env.baseDir.clone(segments("file.txt")))!!
+    } else {
+      fm.fromRawFile(env.rootDir.resolve("file.txt"))
+    }
+
+    assertEquals(file, fm.getExternalOrRawManager(file).create(file))
+    assertEquals("content", env.read(file))
+  }
+
+  private fun FileManager.getExternalOrRawManager(file: com.github.k1rakishou.fsaf.file.AbstractFile) =
+    if (backend.isSaf) getExternalFileManager() else getRawFileManager()
+
+  @Test
   fun createIsIdempotent() {
     val first = fm.create(env.baseDir, segments("a/b/file.txt"))!!
     val second = fm.create(env.baseDir, segments("a/b/file.txt"))!!
@@ -201,30 +217,29 @@ class FileOperationsTest(private val backend: Backend) {
 
   @Test
   fun B9_specialCharactersInNames_roundTrip() {
-    val ignoringEnv = TestEnvironment(backend, BadPathSymbolResolutionStrategy.Ignore)
     val names = listOf("with space.txt", "hash#1.txt", "percent%41.txt", "question?.txt", "plus+amp&.txt")
 
     for (name in names) {
-      val file = ignoringEnv.fileManager.create(
-        ignoringEnv.baseDir,
+      val file = env.fileManager.create(
+        env.baseDir,
         listOf(DirectorySegment("dir #1"), FileSegment(name))
       )
 
       assertNotNull("create failed for '$name'", file)
-      ignoringEnv.write(file!!, name)
+      env.write(file!!, name)
 
-      val unflattened = ignoringEnv.baseDir.clone(DirectorySegment("dir #1"), FileSegment(name))
-      assertTrue("exists failed for '$name'", ignoringEnv.fileManager.exists(unflattened))
-      assertEquals(name, ignoringEnv.read(unflattened))
+      val unflattened = env.baseDir.clone(DirectorySegment("dir #1"), FileSegment(name))
+      assertTrue("exists failed for '$name'", env.fileManager.exists(unflattened))
+      assertEquals(name, env.read(unflattened))
     }
 
-    val listedNames = ignoringEnv.fileManager
-      .listFiles(ignoringEnv.baseDir.clone(DirectorySegment("dir #1")))
-      .map { ignoringEnv.fileManager.getName(it) }
+    val listedNames = env.fileManager
+      .listFiles(env.baseDir.clone(DirectorySegment("dir #1")))
+      .map { env.fileManager.getName(it) }
       .toSet()
 
     assertEquals(names.toSet(), listedNames)
-    assertEquals(names.toSet(), ignoringEnv.rootDir.resolve("dir #1").list()!!.toSet())
+    assertEquals(names.toSet(), env.rootDir.resolve("dir #1").list()!!.toSet())
   }
 
   @Test

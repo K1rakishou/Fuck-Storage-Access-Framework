@@ -56,13 +56,15 @@ Plan: remove `@Synchronized` from `FileManager` after T1–T5 are fixed, not bef
 | [x] B16 | Low | `FileChooser.forgetSAFTree()` | `forgetSAFTree()` refuses to release the permission if the directory no longer exists, so permissions for deleted dirs leak (Android caps persisted grants at 128–512 per app). Release regardless. |
 | [x] B17 | Low | `FileManager.copyDirectoryWithContent()` | The `copyDirectoryWithContent` progress callback gets a 0-based index, so it never reports `total/total`. |
 | [x] B18 | Low | `FileManager.copyDirectoryWithContent()` | The "Destination directory does not exist" log prints `sourceDir`'s path. |
-| [ ] B19 | Low | `ExternalFileManager.create()`, `RawFileManager.create()` | `create(file)` on a file obtained from `fromUri()`/`fromRawFile()` (`FileRoot`, no segments) hits `check(root !is FileRoot)` and throws, even though "create an existing file" should just return it. The check should run after the empty-segments shortcut. |
+| [x] B19 | Low | `ExternalFileManager.create()`, `RawFileManager.create()` | `create(file)` on a file obtained from `fromUri()`/`fromRawFile()` (`FileRoot`, no segments) hits `check(root !is FileRoot)` and throws, even though "create an existing file" should just return it. The check should run after the empty-segments shortcut. |
 | [ ] B20 | Low | `ExternalFileManager.listFiles()`, `RawFileManager.listFiles()` | `listFiles()` wraps files in `Root.DirRoot`, so you can `clone()` a listed *file* and append segments to it without error. |
 | [ ] B21 | Low | `AbstractFile.equals()` / `hashCode()`, `ExternalFile.getFullPath()` | For SAF files, equality compares URI strings, and the same file has different strings depending on how it was reached: `baseDir.clone(segments)` gives `<root doc uri>%2Fa%2Fb.txt`, while `create()`/`findFile()` give the provider's real document URI (`root%3Aa%2Fb.txt`, or `doc42` for opaque-ID providers). So `create(base, segs) != base.clone(segs)` and they can't be used as the same map key. Fix: flatten (resolve to the real document URI) before comparing, or document that equality is representation-based. |
-| [ ] B22 | High | `FileManager.copyDirectoryWithContent()` | Works out each file's relative path by stripping `sourceDir.getFullPath()` off the file's URI string. Listed files carry the provider's real document URIs, so this only works when `sourceDir` happens to have the same string form (see B21). With an unflattened SAF `sourceDir` (`base.clone("src")`), or any opaque-ID provider, nothing gets stripped and the whole URI is recreated as nested junk dirs under the destination, **while the method returns `true`**. Fixing P4 (recursive copy) removes the string logic entirely. |
+| [x] B22 | High | `FileManager.copyDirectoryWithContent()` | Works out each file's relative path by stripping `sourceDir.getFullPath()` off the file's URI string. Listed files carry the provider's real document URIs, so this only works when `sourceDir` happens to have the same string form (see B21). With an unflattened SAF `sourceDir` (`base.clone("src")`), or any opaque-ID provider, nothing gets stripped and the whole URI is recreated as nested junk dirs under the destination, **while the method returns `true`**. Fixing P4 (recursive copy) removes the string logic entirely. |
 | [x] B23 | High | `SnapshotFileManager`, `FileManager.createSnapshot()` | *Fixed: the snapshot is now keyed by names relative to its root, and files returned by the snapshot are resolved through a URI→key map.* Snapshot tree keys are URI strings split into segments, and lookups use `file.getFullPath()`. That only matches when the segment form equals the real document URI form: never for opaque-ID providers (Downloads, cloud), and not for path-ID providers when the tree is a **volume root** (`primary:` + `%2Fa` ≠ `primary:a`). In those cases `exists()`/`findFile()` on a snapshot always return false/null. Fix: key the tree by names relative to the snapshot root. |
 | [x] B24 | Medium | `FileManager.createSnapshot()`, `FileManager.insertAbstractFileIntoTree()` | The snapshot is built from `dir`'s root holder URI, ignoring its segments. `createSnapshot(baseDir.clone("sub"))` snapshots `baseDir` instead of `sub`. The snapshot root itself was also never inserted into the tree, so `snapshot.exists(root)` was `false` and `snapshot.deleteContent(root)` returned `true` without deleting anything (that's what kept B5's test failing after its first fix). |
-| [ ] B25 | High | `ExternalFileManager.create()`, `RawFileManager.create()`, `FileManager.create()` | `create(baseDir, segments)` appends `segments` to `baseDir`'s **root** and ignores `baseDir`'s own segments. `create(base.clone("a"), [FileSegment("file.txt")])` creates `base/file.txt` instead of `base/a/file.txt`, on every backend (`FileOperationsTest.B25_*`). It only works by accident when `baseDir` is flattened, e.g. the result of a previous `create()`. |
+| [x] B25 | High | `ExternalFileManager.create()`, `RawFileManager.create()`, `FileManager.create()` | `create(baseDir, segments)` appends `segments` to `baseDir`'s **root** and ignores `baseDir`'s own segments. `create(base.clone("a"), [FileSegment("file.txt")])` creates `base/file.txt` instead of `base/a/file.txt`, on every backend (`FileOperationsTest.B25_*`). It only works by accident when `baseDir` is flattened, e.g. the result of a previous `create()`. |
+| [x] B26 | Medium | `BadPathSymbolResolutionStrategy` (removed) | *Removed for the next major version.* Replacing spaces with `_` wasn't needed: with no replacement, names with spaces (leading, trailing, double) work for every operation on every backend (`SpacesInNamesTest`), and the real ExternalStorageProvider looks them up and lists them fine (checked with adb, 2026-10-18). The original breakage was most likely B9 (raw names in URI strings used for lookups), which the lookup and snapshot rewrites no longer depend on. |
+| [ ] B27 | Medium (unverified) | `ExternalFileManager.create()`, `ExternalFileManager.createNew()` | ExternalStorageProvider probably replaces FAT-invalid characters (`" * : < > ? \ \|`, control characters) with `_` when creating a document. Then `create(dir, "a:b.txt")` succeeds but produces `a_b.txt`, and every later lookup of `a:b.txt` fails. Needs a check against the real provider (the test providers don't do this, and its create can't be called from adb). Possible fixes: return the provider's actual name from `create()`, or reject such names up front. |
 
 ---
 
@@ -76,7 +78,7 @@ and much more on SD cards or when the provider is busy.
 | [x] P1 | **Very high** | `SAFHelper.findFile()`, `SAFHelper.findDeepFile()` | **Every path lookup lists entire directories.** `findFile` passes `_display_name = ?` as the `selection`, but `DocumentsProvider.query()` **ignores selection** for child-document queries. That's why the loop re-checks each name. So resolving `base/a/b/c/file.txt` lists `base`, `a`, `b` and `c` in full: 4 IPCs whose cost grows with directory size. In a dir of 5,000 files, *every* `exists()`/`getLength()`/`getInputStream()` on a file inside it transfers 5,000 rows. **Fix:** for providers with path-based document IDs (ExternalStorageProvider: `primary:a/b/c`, which covers almost all real use), build the child document ID directly and do **one** `queryDocument` on it: O(1) per lookup regardless of depth or dir size. Keep the listing fallback for opaque-ID providers. Make the set of path-ID authorities configurable. |
 | [x] P2 | High | `ExternalFileManager` (every op) | Path resolution is repeated on every call and sometimes twice within one call: `delete()` = `exists()` (resolve) + `toDocumentFile()` (resolve again); `getInputStream()` = resolve, plus checks that may each cost an IPC. A typical `if (exists(f) && isFile(f)) getInputStream(f)` resolves the full path 3 times. With P1 each resolve is 1 IPC; resolve once per operation. |
 | [x] P3 | High | `CachingDocumentFile`, `FileManager.fromUri()`, `FileManager.newBaseDirectoryFile()` | Roots from `fromUri()`/`newBaseDirectoryFile()` are `CachingDocumentFile`s that fetch each property with its **own** IPC (`exists`, `isFile`, `isDirectory`, `isVirtual`, `name`, `length`, …; each `DocumentFile` getter is a separate query). `newBaseDirectoryFile()` alone costs about 4 IPCs plus a `persistedUriPermissions` call. Load all columns in a single query (`SnapshotDocumentFile` already does this for listed files). |
-| [ ] P4 | High | `FileManager.copyDirectoryWithContent()` | `copyDirectoryWithContent` is O(N × depth × dirSize): it collects everything first (the TODO), then calls `create(destDir, fullRelativePath)` **from the root** for each file, which re-resolves every intermediate directory by listing it. It also calls `listFiles(sourceDir)` just to check emptiness, and `isFile(file)` twice per file. Fix: recursive copy that keeps the created destination dir handle and creates children directly in it (1 create plus 1 stream copy per file). |
+| [x] P4 | High | `FileManager.copyDirectoryWithContent()` | `copyDirectoryWithContent` is O(N × depth × dirSize): it collects everything first (the TODO), then calls `create(destDir, fullRelativePath)` **from the root** for each file, which re-resolves every intermediate directory by listing it. It also calls `listFiles(sourceDir)` just to check emptiness, and `isFile(file)` twice per file. Fix: recursive copy that keeps the created destination dir handle and creates children directly in it (1 create plus 1 stream copy per file). |
 | [x] P5 | Medium | `ExternalFileManager.create()` | `create()` does a full directory listing per segment to check existence (P1). With path IDs, try `queryDocument` on the full target first (1 IPC when it already exists), then walk only the missing tail. |
 | [x] P6 | Medium | `ExternalFileManager.create()`, `DirectoryManager.isBaseDir(CachingDocumentFile)` | `isBaseDir(CachingDocumentFile)` calls `dir.isDirectory()` (an IPC on non-snapshot holders) on every segment of `create()`, just to decide which children-URI builder to use. That decision can be made from the URI shape (`tree/X` vs `tree/X/document/Y`) with no IPC and no base-dir map lookup. |
 | [ ] P7 | Medium | `SnapshotDocumentFile.canRead()` / `canWrite()` | `canRead()`/`canWrite()` call `checkCallingOrSelfUriPermission`, a binder call to system_server, every time, and `getInputStream`/`getOutputStream` call them before opening. Opening the stream already enforces permissions, so drop the pre-check (or cache the result). |
@@ -115,6 +117,25 @@ Snapshot = creation + work.
 Decision: keep snapshots as the explicit tool for bulk work over a tree. Plain `FileManager` stays
 always-fresh.
 
+## 3b. Breaking API changes so far (for the next major version's release notes)
+
+- `BadPathSymbolResolutionStrategy` is gone, along with the `badPathSymbolResolutionStrategy`
+  parameter of `FileManager`, `ExternalFileManager`, `RawFileManager`, `SnapshotFileManager`,
+  `ExternalFile`, `RawFile` and `AbstractFile`. Names are used as given. **Apps that relied on
+  the default replacement have files named with `_` instead of spaces on disk.** They'll need to
+  keep using the `_` names (or migrate them) after upgrading.
+- `create(baseDir, segments)` now creates `baseDir`'s own segments too (B25). `create(baseDir)`
+  creates `baseDir` itself.
+- New `FileManager` parameter `pathBasedDocumentIdAuthorities` (defaults to
+  ExternalStorageProvider).
+- `SnapshotFileManager`'s constructor takes the snapshot root and `includeSubDirs` instead of a
+  prebuilt `FastFileSearchTree`. `FileManager.createSnapshot()` is unchanged.
+- `SAFHelper`: new `queryDocument()`. The `isTreeUri` parameter of `findFile`,
+  `findCachingFile`, `findSnapshotFile` and `listFilesFast` is ignored.
+- Behaviour: `exists()`, length, last-modified and permissions of SAF files are always fresh
+  (no stale cached values, B4). `copyDirectoryWithContent()` progress counts files and
+  directories, and reaches total/total. `findFile()` prefers exact-case matches.
+
 ## 4. Tests
 
 Instrumented tests live in `fsaf/src/androidTest`. They run against **test DocumentsProviders
@@ -142,6 +163,8 @@ Baseline (2026-10-18, before any fixes): **67/108 passing**.
 After the first batch of small fixes (B2, B3, B5–B8, B11–B13, B15–B18, B24): **93/120 passing**.
 After the lookup rewrite (B4, B10, P1–P3, P5, P6, P8, P9): **113/120 passing**.
 After the snapshot rewrite (B23, T5; test providers moved to their own process): **133/139 passing** (failures: B25 ×3, P4 ×2, B22 ×1).
+After the create/copy fixes (B19, B22, B25, P4): **148/148 passing**.
+After removing bad-symbol replacement (B26): **169/169 passing** (+ `SpacesInNamesTest`).
 Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |
@@ -156,13 +179,13 @@ Every remaining failure is one of the open findings below.
 | ~~B10~~ | fixed | |
 | ~~B13~~ | fixed | |
 | ~~B17~~ | fixed | |
-| B22 | `SnapshotAndCopyTest.copyDirectoryWithContent_intoEveryOtherBackend` | SAF opaque |
+| ~~B22~~ | fixed | |
 | ~~B23~~ | fixed | |
 | ~~P1~~ | fixed | |
 | ~~P2~~ | fixed | |
 | ~~P3~~ | fixed | |
-| P4 | `PerformanceTest.P4_copyDirectoryIntoSaf` | SAF ×2 |
-| B25 | `FileOperationsTest.B25_create_withBaseDirThatHasSegments_createsInsideIt` | all 3 |
+| ~~P4~~ | fixed | |
+| ~~B25~~ | fixed | |
 
 B9 and B1 have tests (`B9_specialCharactersInNames_roundTrip`, `B1_listFiles_largeMixedDirectory_directoriesFirst`)
 that pass today. B9 only bites through `equals`/snapshot keys (B21/B23), and B1 doesn't crash in
@@ -179,7 +202,7 @@ lock; it guards T1–T5.
 | `exists` + `isFile` + read | 0.9 ms / 7 / 6 | 0.7 ms / 4 / 0 |
 | `delete()` | 0.7 ms / 5 / 4 | 0.4 ms / 2 / 0 |
 | `fromUri` + `isDirectory` + `getName` | 0.4 ms / 4 / 0 | 0.6 ms / 1 / 0 |
-| copy 66 entries into SAF | 115 ms / 557 / 822 | 162 ms / 443 / 0 (P4 still open) |
+| copy 66 entries into SAF | 115 ms / 557 / 822 | 162 ms / 443 / 0 → after P4: **67 ms / 129 / 0** (66 creates + 60 opens + 3 checks) |
 
 Opaque-ID providers can't use the fast path: lookups there still list each directory on the path,
 so their numbers are unchanged apart from `delete()` (4 → 2 listings) and `fromUri` (4 → 1 query).

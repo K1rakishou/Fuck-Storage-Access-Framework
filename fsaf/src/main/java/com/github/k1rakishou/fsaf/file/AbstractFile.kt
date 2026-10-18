@@ -1,15 +1,12 @@
 package com.github.k1rakishou.fsaf.file
 
-import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.extensions.extension
 import com.github.k1rakishou.fsaf.extensions.splitIntoSegments
-import com.github.k1rakishou.fsaf.util.FSAFUtils
 
 /**
  * An abstraction class over both the Java File and the Storage Access Framework DocumentFile.
  * */
 abstract class AbstractFile(
-  protected val badSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
   protected val root: Root<*>,
   protected val segments: List<Segment>
 ) : HasFileManagerId {
@@ -82,9 +79,7 @@ abstract class AbstractFile(
       check(!isFilenameAppended()) { "Cannot append anything after file name has been appended" }
     }
 
-    return cloneInternal(
-      FSAFUtils.checkBadSymbolsAndApplyResolutionStrategy(badSymbolResolutionStrategy, newSegments)
-    )
+    return cloneInternal(newSegments)
   }
 
   /**

@@ -6,7 +6,6 @@ import android.provider.DocumentsContract
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
-import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
 import com.github.k1rakishou.fsaf.extensions.getMimeFromFilename
@@ -29,7 +28,6 @@ import java.io.OutputStream
  * */
 open class ExternalFileManager(
   protected val appContext: Context,
-  protected val badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
   @Suppress("unused") private val directoryManager: DirectoryManager,
   protected val pathBasedDocumentIdAuthorities: Set<String> =
     SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
@@ -37,17 +35,17 @@ open class ExternalFileManager(
   private val mimeTypeMap = MimeTypeMap.getSingleton()
 
   override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, baseDir.getFileSegments())
+    return create(baseDir, emptyList())
   }
 
+  /**
+   * Creates [baseDir] (including its own segments) with [segments] appended to it, like mkdirs()
+   * for both directories and files. Existing files/directories are reused.
+   * */
   override fun create(baseDir: AbstractFile, segments: List<Segment>): ExternalFile? {
     val root = baseDir.getFileRoot<CachingDocumentFile>()
-    check(root !is Root.FileRoot) {
-      "create() root is already FileRoot, cannot append anything anymore, " +
-        "root = ${root.holder.uri()}, " +
-        "baseDir segments = ${baseDir.getFileSegments().joinToString()}, " +
-        "segments = ${segments.joinToString()}"
-    }
+    @Suppress("NAME_SHADOWING")
+    val segments = baseDir.getFileSegments() + segments
 
     if (segments.isEmpty()) {
       if (exists(baseDir)) {
@@ -56,6 +54,12 @@ open class ExternalFileManager(
 
       throw IllegalStateException("create() Segments are empty and " +
         "baseDir (${baseDir.getFullPath()}) does not exist")
+    }
+
+    check(root !is Root.FileRoot) {
+      "create() root is already FileRoot, cannot append anything anymore, " +
+        "root = ${root.holder.uri()}, " +
+        "segments = ${segments.joinToString()}"
     }
 
     if (isPathBased(root.holder)) {
@@ -73,8 +77,9 @@ open class ExternalFileManager(
     }
 
     var newFile: CachingDocumentFile? = null
-    // Once a segment had to be created, everything after it is missing too, no need to look
-    var lookUpExisting = true
+    // Once a segment had to be created, everything after it is missing too, no need to look.
+    // With a single segment the query above already told us it's missing.
+    var lookUpExisting = !(isPathBased(root.holder) && segments.size == 1)
 
     for (segment in segments) {
       val innerFile = newFile ?: root.holder
@@ -95,7 +100,6 @@ open class ExternalFileManager(
             // segment
             return ExternalFile(
               appContext,
-              badPathSymbolResolutionStrategy,
               Root.FileRoot(foundFile, segment.name)
             )
           } else {
@@ -145,7 +149,6 @@ open class ExternalFileManager(
 
         return ExternalFile(
           appContext,
-          badPathSymbolResolutionStrategy,
           newRoot
         )
       } else {
@@ -169,9 +172,50 @@ open class ExternalFileManager(
 
     return ExternalFile(
       appContext,
-      badPathSymbolResolutionStrategy,
       newRoot
     )
+  }
+
+  /**
+   * Creates [segment] directly inside [parentDir] (which must not have segments) without checking
+   * whether it already exists: one IPC call. Only use this when [parentDir] is known to not contain
+   * [segment], otherwise the provider creates a "name (1)" duplicate.
+   * */
+  internal fun createNew(parentDir: AbstractFile, segment: Segment): ExternalFile? {
+    check(parentDir.getFileSegments().isEmpty()) { "createNew() parentDir must not have segments" }
+    val parent = parentDir.getFileRoot<CachingDocumentFile>().holder
+
+    val mimeType = if (segment.isFileName) {
+      mimeTypeMap.getMimeFromFilename(segment.name)
+    } else {
+      DocumentsContract.Document.MIME_TYPE_DIR
+    }
+
+    val newUri = DocumentsContract.createDocument(
+      appContext.contentResolver,
+      parent.uri(),
+      mimeType,
+      segment.name
+    )
+
+    if (newUri == null) {
+      Log.e(TAG, "createNew() createDocument returned null, parent = ${parent.uri()}, name = ${segment.name}")
+      return null
+    }
+
+    val documentFile = if (segment.isFileName) {
+      DocumentFile.fromSingleUri(appContext, newUri)
+    } else {
+      DocumentFile.fromTreeUri(appContext, newUri)
+    } ?: return null
+
+    val newRoot: Root<CachingDocumentFile> = if (segment.isFileName) {
+      Root.FileRoot(CachingDocumentFile(appContext, documentFile), segment.name)
+    } else {
+      Root.DirRoot(CachingDocumentFile(appContext, documentFile))
+    }
+
+    return ExternalFile(appContext, newRoot)
   }
 
   override fun exists(file: AbstractFile): Boolean = resolve(file) != null
@@ -329,7 +373,6 @@ open class ExternalFileManager(
       .map { snapshotFile ->
         return@map ExternalFile(
           appContext,
-          badPathSymbolResolutionStrategy,
           Root.DirRoot(snapshotFile)
         )
       }
@@ -416,7 +459,6 @@ open class ExternalFileManager(
 
     return ExternalFile(
       appContext,
-      badPathSymbolResolutionStrategy,
       innerRoot
     )
   }

@@ -2,7 +2,6 @@ package com.github.k1rakishou.fsaf.manager
 
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.extensions.appendMany
 import com.github.k1rakishou.fsaf.extensions.extension
 import com.github.k1rakishou.fsaf.file.*
@@ -12,24 +11,20 @@ import java.io.*
 /**
  * Provides an API to work with regular Java files
  * */
-class RawFileManager(
-  private val badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy
-) : BaseFileManager {
+class RawFileManager : BaseFileManager {
 
   override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, baseDir.getFileSegments())
+    return create(baseDir, emptyList())
   }
 
+  /**
+   * Creates [baseDir] (including its own segments) with [segments] appended to it.
+   * */
   override fun create(baseDir: AbstractFile, segments: List<Segment>): RawFile? {
     val root = baseDir.getFileRoot<File>()
-    check(root !is Root.FileRoot) {
-      "create() root is already FileRoot, cannot append anything anymore, " +
-        "root = ${root.holder.absolutePath}, " +
-        "baseDir segments = ${baseDir.getFileSegments().joinToString()}, " +
-        "segments = ${segments.joinToString()}"
-    }
+    val allSegments = baseDir.getFileSegments() + segments
 
-    if (segments.isEmpty()) {
+    if (allSegments.isEmpty()) {
       if (exists(baseDir)) {
         return baseDir as RawFile
       }
@@ -61,8 +56,14 @@ class RawFileManager(
       }
     }
 
+    check(root !is Root.FileRoot) {
+      "create() root is already FileRoot, cannot append anything anymore, " +
+        "root = ${root.holder.absolutePath}, " +
+        "segments = ${allSegments.joinToString()}"
+    }
+
     var newFile = root.holder
-    for (segment in segments) {
+    for (segment in allSegments) {
       newFile = File(newFile, segment.name)
 
       if (segment.isFileName) {
@@ -79,16 +80,24 @@ class RawFileManager(
 
       if (segment.isFileName) {
         return RawFile(
-          Root.FileRoot(newFile, segment.name),
-          badPathSymbolResolutionStrategy
+          Root.FileRoot(newFile, segment.name)
         )
       }
     }
 
     return RawFile(
-      Root.DirRoot(newFile),
-      badPathSymbolResolutionStrategy
+      Root.DirRoot(newFile)
     )
+  }
+
+  /**
+   * Creates [segment] directly inside [parentDir] (which must not have segments). Same as [create]
+   * for raw files (checking costs nothing there), exists for symmetry with
+   * [ExternalFileManager.createNew].
+   * */
+  internal fun createNew(parentDir: AbstractFile, segment: Segment): RawFile? {
+    check(parentDir.getFileSegments().isEmpty()) { "createNew() parentDir must not have segments" }
+    return create(parentDir, listOf(segment))
   }
 
   override fun exists(file: AbstractFile): Boolean =
@@ -193,8 +202,7 @@ class RawFileManager(
     }
 
     return RawFile(
-      newRoot,
-      badPathSymbolResolutionStrategy
+      newRoot
     )
   }
 
@@ -224,8 +232,7 @@ class RawFileManager(
     }
 
     return RawFile(
-      newRoot,
-      badPathSymbolResolutionStrategy
+      newRoot
     )
   }
 
@@ -241,7 +248,7 @@ class RawFileManager(
 
     return toFile(dir.clone())
       .listFiles()
-      ?.map { file -> RawFile(Root.DirRoot(file), badPathSymbolResolutionStrategy) }
+      ?.map { file -> RawFile(Root.DirRoot(file)) }
       ?.sortedWith(RAW_FILES_COMPARATOR)
       ?: emptyList()
   }

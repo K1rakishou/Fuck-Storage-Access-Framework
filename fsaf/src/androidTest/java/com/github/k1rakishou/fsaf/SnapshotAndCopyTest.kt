@@ -183,6 +183,43 @@ class SnapshotAndCopyTest(private val backend: Backend) {
   }
 
   @Test
+  fun copyDirectoryWithContent_intoNonEmptyDestination_mergesAndOverwrites() {
+    env.createOnDisk("src/same.txt", "new")
+    env.createOnDisk("src/d1/inner.txt", "inner")
+    env.createOnDisk("dest/same.txt", "old content that is longer")
+    env.createOnDisk("dest/d1/existing.txt", "keep")
+    env.createOnDisk("dest/untouched.txt", "keep")
+
+    assertTrue(fm.copyDirectoryWithContent(
+      env.baseDir.clone(segments("src")),
+      env.baseDir.clone(segments("dest")),
+      recursively = true
+    ))
+
+    val dest = env.rootDir.resolve("dest")
+    assertEquals("new", dest.resolve("same.txt").readText())
+    assertEquals("inner", dest.resolve("d1/inner.txt").readText())
+    assertEquals("keep", dest.resolve("d1/existing.txt").readText())
+    assertEquals("keep", dest.resolve("untouched.txt").readText())
+    // No "same (1).txt" or "d1 (1)" duplicates
+    assertEquals(setOf("same.txt", "d1", "untouched.txt"), dest.list()!!.toSet())
+  }
+
+  @Test
+  fun copyDirectoryWithContent_notRecursive_copiesOnlyTopLevel() {
+    env.createOnDisk("src/top.txt", "top")
+    env.createOnDisk("src/d1/inner.txt", "inner")
+    val dest = fm.create(env.baseDir, segments("dest"))!!
+
+    assertTrue(fm.copyDirectoryWithContent(env.baseDir.clone(segments("src")), dest, recursively = false))
+
+    val destDir = env.rootDir.resolve("dest")
+    assertEquals("top", destDir.resolve("top.txt").readText())
+    assertTrue(destDir.resolve("d1").isDirectory)
+    assertEquals(0, destDir.resolve("d1").list()!!.size)
+  }
+
+  @Test
   fun B17_copyDirectoryWithContent_progressReachesTotal() {
     env.createOnDisk("src/file0.txt", "0")
     env.createOnDisk("src/d1/file1.txt", "1")

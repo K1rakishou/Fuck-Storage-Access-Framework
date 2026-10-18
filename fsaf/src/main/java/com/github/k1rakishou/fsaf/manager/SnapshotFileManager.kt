@@ -2,7 +2,6 @@ package com.github.k1rakishou.fsaf.manager
 
 import android.content.Context
 import android.util.Log
-import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.FastFileSearchTree
 import com.github.k1rakishou.fsaf.FastFileSearchTreeNode
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
@@ -35,14 +34,12 @@ import java.util.ArrayDeque
  * */
 class SnapshotFileManager(
   appContext: Context,
-  badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
   directoryManager: DirectoryManager,
   private val snapshotRoot: CachingDocumentFile,
   includeSubDirs: Boolean,
   pathBasedDocumentIdAuthorities: Set<String> = SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
 ) : ExternalFileManager(
   appContext,
-  badPathSymbolResolutionStrategy,
   directoryManager,
   pathBasedDocumentIdAuthorities
 ) {
@@ -75,7 +72,7 @@ class SnapshotFileManager(
 
   @Synchronized
   override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, baseDir.getFileSegments())
+    return create(baseDir, emptyList())
   }
 
   @Synchronized
@@ -83,9 +80,16 @@ class SnapshotFileManager(
     val createdFile = super.create(baseDir, segments)
       ?: return null
 
-    // Same semantics as ExternalFileManager.create(): segments are appended to baseDir's root
+    // Same semantics as ExternalFileManager.create(): baseDir's own segments + segments, relative
+    // to baseDir's root
     val rootKey = keyOfRoot(baseDir)
       ?: return createdFile
+
+    @Suppress("NAME_SHADOWING")
+    val segments = baseDir.getFileSegments() + segments
+    if (segments.isEmpty()) {
+      return createdFile
+    }
 
     // Intermediate directories may have been created too, make sure they are all known
     for (depth in 1 until segments.size) {
@@ -251,7 +255,6 @@ class SnapshotFileManager(
     return children(key).map { (_, cachedFile) ->
       ExternalFile(
         appContext,
-        badPathSymbolResolutionStrategy,
         Root.DirRoot(cachedFile)
       )
     }
@@ -338,7 +341,6 @@ class SnapshotFileManager(
   private fun AbstractFile.cloneWithRootOnly(segments: List<Segment>): AbstractFile {
     return ExternalFile(
       appContext,
-      badPathSymbolResolutionStrategy,
       getFileRoot<CachingDocumentFile>(),
       segments
     )
@@ -353,7 +355,6 @@ class SnapshotFileManager(
 
     return ExternalFile(
       appContext,
-      badPathSymbolResolutionStrategy,
       innerRoot
     )
   }

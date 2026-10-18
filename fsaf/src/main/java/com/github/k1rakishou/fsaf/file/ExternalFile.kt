@@ -2,16 +2,14 @@ package com.github.k1rakishou.fsaf.file
 
 import android.content.Context
 import android.net.Uri
-import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.util.FSAFUtils
 
 class ExternalFile(
   private val appContext: Context,
-  badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
   root: Root<CachingDocumentFile>,
   segments: List<Segment> = listOf()
-) : AbstractFile(badPathSymbolResolutionStrategy, root, segments) {
+) : AbstractFile(root, segments) {
 
   @Suppress("UNCHECKED_CAST")
   override fun getFullPath(): String {
@@ -49,7 +47,6 @@ class ExternalFile(
   @Suppress("UNCHECKED_CAST")
   override fun cloneInternal(newSegments: List<Segment>): ExternalFile = ExternalFile(
     appContext,
-    badSymbolResolutionStrategy,
     (root as Root<CachingDocumentFile>).clone(),
     segments.toMutableList().apply { addAll(newSegments) }
   )

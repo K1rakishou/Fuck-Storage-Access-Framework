@@ -17,7 +17,6 @@ import com.github.k1rakishou.fsaf.manager.RawFileManager
 import com.github.k1rakishou.fsaf.manager.SnapshotFileManager
 import com.github.k1rakishou.fsaf.manager.base_directory.BaseDirectory
 import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
-import com.github.k1rakishou.fsaf.util.FSAFUtils
 import com.github.k1rakishou.fsaf.util.SAFHelper
 import java.io.*
 import java.util.*
@@ -32,8 +31,6 @@ import java.util.*
  * */
 class FileManager(
   private val appContext: Context,
-  private val badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy =
-    BadPathSymbolResolutionStrategy.ReplaceBadSymbols,
   private val directoryManager: DirectoryManager = DirectoryManager(appContext),
   private val pathBasedDocumentIdAuthorities: Set<String> =
     SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES
@@ -41,13 +38,10 @@ class FileManager(
   private val managers = mutableMapOf<FileManagerId, BaseFileManager>()
   private val externalFileManager: BaseFileManager = ExternalFileManager(
     appContext,
-    badPathSymbolResolutionStrategy,
     directoryManager,
     pathBasedDocumentIdAuthorities
   )
-  private val rawFileManager: BaseFileManager = RawFileManager(
-    badPathSymbolResolutionStrategy
-  )
+  private val rawFileManager: BaseFileManager = RawFileManager()
 
   init {
     addCustomFileManager(ExternalFile.FILE_MANAGER_ID, externalFileManager)
@@ -116,13 +110,11 @@ class FileManager(
 
       ExternalFile(
         appContext,
-        badPathSymbolResolutionStrategy,
         Root.FileRoot(documentFile, filename)
       )
     } else {
       ExternalFile(
         appContext,
-        badPathSymbolResolutionStrategy,
         Root.DirRoot(documentFile)
       )
     }
@@ -137,14 +129,12 @@ class FileManager(
   fun fromRawFile(file: File): RawFile {
     if (file.isFile) {
       return RawFile(
-        Root.FileRoot(file, file.name),
-        badPathSymbolResolutionStrategy
+        Root.FileRoot(file, file.name)
       )
     }
 
     return RawFile(
-      Root.DirRoot(file),
-      badPathSymbolResolutionStrategy
+      Root.DirRoot(file)
     )
   }
 
@@ -257,7 +247,6 @@ class FileManager(
 
         return ExternalFile(
           appContext,
-          badPathSymbolResolutionStrategy,
           Root.DirRoot(treeDirectory)
         )
       }
@@ -268,8 +257,7 @@ class FileManager(
         }
 
         RawFile(
-          Root.DirRoot(dirFile),
-          badPathSymbolResolutionStrategy
+          Root.DirRoot(dirFile)
         )
       }
       else -> {
@@ -352,7 +340,7 @@ class FileManager(
   }
 
   override fun create(baseDir: AbstractFile): AbstractFile? {
-    return create(baseDir, baseDir.getFileSegments())
+    return create(baseDir, emptyList())
   }
 
   fun create(baseDir: AbstractFile, vararg segments: Segment): AbstractFile? {
@@ -365,15 +353,8 @@ class FileManager(
       return baseDir
     }
 
-    val segmentsToAppend = if (segments.isEmpty()) {
-      if (baseDir.getFileSegments().isEmpty()) {
-        emptyList()
-      } else {
-        baseDir.getFileSegments()
-      }
-    } else {
-      segments
-    }
+    // baseDir's own segments are created too
+    val segmentsToAppend = segments
 
     val manager = managers[baseDir.getFileManagerId()]
       ?: throw NotImplementedError(
@@ -383,10 +364,7 @@ class FileManager(
 
     return manager.create(
       baseDir.clone(),
-      FSAFUtils.checkBadSymbolsAndApplyResolutionStrategy(
-        badPathSymbolResolutionStrategy,
-        segmentsToAppend
-      )
+      segmentsToAppend
     )
   }
 
@@ -410,11 +388,15 @@ class FileManager(
 
   /**
    * [recursively] will copy [sourceDir]'s sub directories and files as well, if false then only the
-   * contents of the [sourceDir] will be copied into the [destDir].
+   * files and directories directly inside [sourceDir] will be copied into the [destDir] (without
+   * the contents of those directories).
+   *
+   * Existing files in [destDir] with the same names are overwritten, existing directories are
+   * merged.
    *
    * [updateFunc] is a callback that has two parameters:
-   * 1 - How many files have been copied
-   * 2 - Total amount of files to be copied
+   * 1 - How many files and directories have been copied so far
+   * 2 - Total amount of files and directories to be copied
    *
    * if [updateFunc] returns true that means that we need to cancel the copying. If [updateFunc] is
    * not provided then there is no way to cancel this method
@@ -433,11 +415,6 @@ class FileManager(
       return false
     }
 
-    if (listFiles(sourceDir).isEmpty()) {
-      Log.d(TAG, "Source directory is empty, nothing to copy")
-      return true
-    }
-
     if (!exists(destDir)) {
       Log.e(TAG, "Destination directory does not exists, path = ${destDir.getFullPath()}")
       return false
@@ -453,98 +430,160 @@ class FileManager(
       return false
     }
 
-    // TODO: instead of collecting all of the files and only then start copying, do the copying
-    //  file by file inside the traverse callback to save the memory
-    val files = LinkedList<AbstractFile>()
-    traverseDirectory(sourceDir, recursively, TraverseMode.Both) { file ->
-      files += file
-    }
-
-    if (files.isEmpty()) {
-      // No files, so do nothing
-      Log.d(TAG, "No files were collected, nothing to copy")
+    // Collect everything first (one listing per directory) so that the progress callback knows
+    // the total. Relative paths are built from the names, never from uri/path strings, since the
+    // same file may be represented by different strings.
+    val entries = collectCopyEntries(sourceDir, recursively)
+    if (entries.isEmpty()) {
+      Log.d(TAG, "Source directory is empty, nothing to copy")
       return true
     }
 
-    val totalFilesCount = files.size
-    val prefix = sourceDir.getFullPath()
+    val destRoot = checkNotNull(flattenSegments(destDir)) {
+      "copyDirectoryWithContent() Couldn't resolve ${destDir.getFullPath()}"
+    }
 
-    for ((currentFileIndex, file) in files.withIndex()) {
-      // Holy shit this hack is so fucking disgusting and may break literally any minute.
-      // If this shit breaks then blame google for providing such a bad API.
+    // Destination directories by relative path. Directories created by this copy are known to be
+    // empty, so their children can be created without checking whether they already exist.
+    // Directories that already existed are listed once to find out what's already there.
+    val destDirs = hashMapOf<List<String>, AbstractFile>(emptyList<String>() to destRoot)
+    val freshDirs = hashSetOf<List<String>>()
+    val existingNames = hashMapOf<List<String>, Set<String>>()
 
-      // Basically we have a directory, let's say /123 and we want to copy all
-      // of it's files into /456. So we collect every file in /123 then we iterate every
-      // collected file, remove base directory prefix (/123 in this case) and recreate this
-      // file with the same directory structure in another base directory (/456 in this case).
-      // Let's say we have the following files:
-      //
-      // /123/1.txt
-      // /123/111/2.txt
-      // /123/222/3.txt
-      //
-      // After calling this method we will have these files copied into /456:
-      //
-      // /456/1.txt
-      // /456/111/2.txt
-      // /456/222/3.txt
-      //
-      // Such is the idea of this hack.
-
-      if (directoryManager.isBaseDir(file)) {
-        // Base directory
-        continue
+    for ((index, entry) in entries.withIndex()) {
+      val parentPath = entry.relativePath.dropLast(1)
+      val parentDir = checkNotNull(destDirs[parentPath]) {
+        "copyDirectoryWithContent() parent of ${entry.relativePath} wasn't created"
       }
 
-      val rawSegments = file.getFullPath()
-        .removePrefix(prefix)
-        .splitIntoSegments()
+      val name = entry.relativePath.last()
+      val segment = if (entry.isDirectory) DirectorySegment(name) else FileSegment(name)
 
-      if (rawSegments.isEmpty()) {
-        // The sourceDir itself
-        continue
-      }
-
-      // TODO: we probably can optimise this by filtering segments that are already a part of other
-      //  segments, i.e. "/123/456" is a part of "/123/456/file.txt" so when we create
-      //  "/123/456/file.txt" we also automatically create "/123/456" so we can filter it out
-      //  beforehand thus reducing the needed amount of file operations
-
-      val segments = if (isFile(file)) {
-        // Last segment must be a file name
-        rawSegments.mapIndexed { index, segmentName ->
-          if (index == rawSegments.lastIndex) {
-            return@mapIndexed FileSegment(segmentName)
-          } else {
-            return@mapIndexed DirectorySegment(segmentName)
-          }
+      val alreadyExists = parentPath !in freshDirs &&
+        name in existingNames.getOrPut(parentPath) {
+          listFiles(parentDir).map { file -> getName(file) }.toSet()
         }
+
+      val newFile = if (alreadyExists) {
+        create(parentDir, segment)
       } else {
-        // All segments are directory segments
-        rawSegments.map { segmentName -> DirectorySegment(segmentName) }
+        createNew(parentDir, segment)
       }
 
-      val newFile = create(destDir, segments)
       if (newFile == null) {
-        Log.e(TAG, "Couldn't create inner file with name ${getName(file)}")
+        Log.e(TAG, "Couldn't create ${entry.relativePath.joinToString("/")} in ${destDir.getFullPath()}")
         return false
       }
 
-      if (isFile(file)) {
-        if (!copyFileContents(file, newFile)) {
-          Log.e(TAG, "Couldn't copy one file into another")
-          return false
+      if (entry.isDirectory) {
+        destDirs[entry.relativePath] = newFile
+        if (!alreadyExists) {
+          freshDirs += entry.relativePath
         }
+      } else if (!copyFileContentsDirect(entry.file, newFile)) {
+        Log.e(TAG, "Couldn't copy ${entry.file.getFullPath()} into ${newFile.getFullPath()}")
+        return false
       }
 
-      val result = updateFunc?.invoke(currentFileIndex + 1, totalFilesCount) ?: false
-      if (result) {
+      val cancel = updateFunc?.invoke(index + 1, entries.size) ?: false
+      if (cancel) {
         Log.e(TAG, "Cancelled")
         return true
       }
     }
 
     return true
+  }
+
+  private class CopyEntry(
+    val file: AbstractFile,
+    val relativePath: List<String>,
+    val isDirectory: Boolean
+  )
+
+  /**
+   * Breadth-first, so every directory comes before its contents.
+   * */
+  private fun collectCopyEntries(sourceDir: AbstractFile, recursively: Boolean): List<CopyEntry> {
+    val entries = mutableListOf<CopyEntry>()
+    val queue = LinkedList<Pair<AbstractFile, List<String>>>()
+    queue.add(sourceDir to emptyList())
+
+    while (queue.isNotEmpty()) {
+      val (dir, dirPath) = queue.poll()!!
+
+      for (file in listFiles(dir)) {
+        val isDirectory = isDirectory(file)
+        val entry = CopyEntry(file, dirPath + getName(file), isDirectory)
+        entries += entry
+
+        if (isDirectory && recursively) {
+          queue.add(file to entry.relativePath)
+        }
+      }
+    }
+
+    return entries
+  }
+
+  /**
+   * Creates [segment] directly inside [parentDir] without checking whether it already exists. Only
+   * for directories that are known to be empty. Falls back to [create] for custom file managers.
+   * */
+  private fun createNew(parentDir: AbstractFile, segment: Segment): AbstractFile? {
+    return when (val manager = managers[parentDir.getFileManagerId()]) {
+      is ExternalFileManager -> manager.createNew(parentDir, segment)
+      is RawFileManager -> manager.createNew(parentDir, segment)
+      else -> create(parentDir, segment)
+    }
+  }
+
+  /**
+   * Same as [copyFileContents] but opens streams on already resolved files directly, without the
+   * checks (any failure shows up as an exception which is turned into false).
+   * */
+  private fun copyFileContentsDirect(sourceFile: AbstractFile, destinationFile: AbstractFile): Boolean {
+    return try {
+      val inputStream = openResolvedInputStream(sourceFile)
+        ?: return false
+
+      inputStream.use {
+        val outputStream = openResolvedOutputStream(destinationFile)
+          ?: return false
+
+        outputStream.use { inputStream.copyInto(outputStream) }
+      }
+
+      true
+    } catch (error: IOException) {
+      Log.e(TAG, "IOException while copying one file into another", error)
+      false
+    } catch (error: SecurityException) {
+      Log.e(TAG, "SecurityException while copying one file into another", error)
+      false
+    }
+  }
+
+  private fun openResolvedInputStream(file: AbstractFile): InputStream? {
+    if (file is ExternalFile && file.getFileSegments().isEmpty()) {
+      return appContext.contentResolver.openInputStream(
+        file.getFileRoot<CachingDocumentFile>().holder.uri()
+      )
+    }
+
+    return getInputStream(file)
+  }
+
+  private fun openResolvedOutputStream(file: AbstractFile): OutputStream? {
+    if (file is ExternalFile && file.getFileSegments().isEmpty()) {
+      // "wt" because plain "w" (the default) doesn't truncate the file on some providers
+      return appContext.contentResolver.openOutputStream(
+        file.getFileRoot<CachingDocumentFile>().holder.uri(),
+        "wt"
+      )
+    }
+
+    return getOutputStream(file)
   }
 
   /**
@@ -807,7 +846,6 @@ class FileManager(
 
     return SnapshotFileManager(
       appContext,
-      badPathSymbolResolutionStrategy,
       directoryManager,
       snapshotRoot.getFileRoot<CachingDocumentFile>().holder,
       includeSubDirs,

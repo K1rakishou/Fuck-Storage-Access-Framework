@@ -64,15 +64,10 @@ enum class Backend(val isSaf: Boolean) {
 /**
  * Sets up an empty base directory for a [Backend] and a fresh [FileManager].
  * */
-class TestEnvironment(
-  val backend: Backend,
-  badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy =
-    BadPathSymbolResolutionStrategy.ReplaceBadSymbols
-) {
+class TestEnvironment(val backend: Backend) {
   val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
   val fileManager = FileManager(
     context,
-    badPathSymbolResolutionStrategy,
     pathBasedDocumentIdAuthorities = PATH_BASED_AUTHORITIES
   )
 
