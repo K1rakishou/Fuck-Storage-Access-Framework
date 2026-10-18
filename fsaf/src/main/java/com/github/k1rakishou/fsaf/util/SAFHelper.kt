@@ -9,50 +9,14 @@ import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
-import com.github.k1rakishou.fsaf.extensions.safeCapacity
 import com.github.k1rakishou.fsaf.file.Segment
 import com.github.k1rakishou.fsaf.manager.base_directory.BaseDirectory
 import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
-import java.util.*
-import kotlin.collections.ArrayList
 
 object SAFHelper {
   private const val TAG = "SAFHelper"
   private const val PATH_TREE = "tree"
   private const val PATH_DOCUMENT = "document"
-  private const val SQLITE_IN_OPERATOR_BATCH_SIZE = 950
-
-  /**
-   * We want to sort files with the most segments count being at the beginning of the list, i.e:
-   * /123
-   * /123/456
-   * /123/456/567
-   * /123/1.txt
-   * /123/2.txt
-   * /123/3.txt
-   * /123/456/1.txt
-   * /123/456/2.txt
-   * /123/456/3.txt
-   * /123/456/567/1.txt
-   * /123/456/567/2.txt
-   * /123/456/567/3.txt
-   * /123/456/567/4.txt
-   *
-   * Why? Because if the order is reversed, and lets say only the /123 directory exists, then if we
-   * attempt to access the innermost file we will likely get an exception because intermediate
-   * directories do not exist.
-   * */
-  private val ITERATED_FILE_COMPARATOR = Comparator<IteratedFile<*>> { iterFile1, iterFile2 ->
-    if (iterFile1.isDirectory) {
-      return@Comparator -1
-    }
-
-    if (iterFile2.isDirectory) {
-      return@Comparator 1
-    }
-
-    return@Comparator 0
-  }
 
   private val columns = arrayOf(
     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -122,14 +86,14 @@ object SAFHelper {
   ): SnapshotDocumentFile? {
     check(segments.isNotEmpty()) { "segments must not be empty" }
 
-    if (parentUri.authority in pathBasedDocumentIdAuthorities && isTreeUri(parentUri)) {
+    if (parentUri.authority in pathBasedDocumentIdAuthorities) {
       val names = segments.map { segment -> segment.name }
       if (names.any { name -> !isValidChildName(name) }) {
         return null
       }
 
       val childDocumentId = buildChildDocumentId(documentIdOf(parentUri), names)
-      val childUri = DocumentsContract.buildDocumentUriUsingTree(parentUri, childDocumentId)
+      val childUri = childDocumentUri(parentUri, childDocumentId)
       return queryDocument(appContext, childUri)
     }
 
@@ -248,10 +212,7 @@ object SAFHelper {
         val flags = cursor.getInt(4)
         val size = cursor.getLong(5)
 
-        val fileUri = DocumentsContract.buildDocumentUriUsingTree(
-          parentUri,
-          documentId
-        )
+        val fileUri = childDocumentUri(parentUri, documentId)
 
         val documentFile = DocumentFile.fromSingleUri(
           appContext,
@@ -281,6 +242,10 @@ object SAFHelper {
     }
   }
 
+  /**
+   * Finds the children of [dirUri] named like any of [nameList] (case-insensitively) with a single
+   * listing. Directories come first.
+   * */
   fun <T> findManyFilesInDir(
     appContext: Context,
     dirUri: Uri,
@@ -291,94 +256,50 @@ object SAFHelper {
       return emptyList()
     }
 
-    val nameListBatched = nameList.chunked(SQLITE_IN_OPERATOR_BATCH_SIZE)
-    val resultList = ArrayList<IteratedFile<T>>(safeCapacity(nameList))
+    val lowerCaseNameSet = nameList
+      .map { name -> name.lowercase() }
+      .toSet()
 
-    for (batch in nameListBatched) {
-      val selection = DocumentsContract.Document.COLUMN_DISPLAY_NAME +
-        " IN (" + batch.joinToString(separator = "?,") + ")"
+    val directories = mutableListOf<T>()
+    val files = mutableListOf<T>()
 
-      // FIXME: won't work if dirUri is not the treeDirectory (the root, or the base directory)
-      //  but a nested directory
-      val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-        dirUri,
-        DocumentsContract.getTreeDocumentId(dirUri)
-      )
+    // No selection: providers ignore it for child queries anyway
+    appContext.contentResolver.query(childrenUri(dirUri), columns, null, null, null)?.use { cursor ->
+      while (cursor.moveToNext()) {
+        val displayName = cursor.getString(2)
+          ?: continue
 
-      val contentResolver = appContext.contentResolver
-      val lowerCaseNameSet = batch
-        .map { name -> name.lowercase() }
-        .toSet()
+        if (displayName.lowercase() !in lowerCaseNameSet) {
+          continue
+        }
 
-      resultList += contentResolver.query(
-        childrenUri,
-        columns,
-        selection,
-        batch.toTypedArray(),
-        null
-      )
-        ?.use { cursor -> iterateCursor(appContext, dirUri, cursor, lowerCaseNameSet, mapper) }
-        ?: emptyList()
-    }
+        val documentId = cursor.getString(0)
+        val mimeType = cursor.getString(1)
 
-    return resultList.sortedWith(ITERATED_FILE_COMPARATOR)
-      .map { iteratedFile -> iteratedFile.file }
-  }
+        val documentFile = DocumentFile.fromSingleUri(appContext, childDocumentUri(dirUri, documentId))
+          ?: continue
 
-  private fun <T> iterateCursor(
-    appContext: Context,
-    dirUri: Uri,
-    cursor: Cursor,
-    lowerCaseNameSet: Set<String>,
-    mapper: (DocumentFile, PreloadedInfo) -> T
-  ): MutableList<IteratedFile<T>> {
-    val resultList = mutableListOf<IteratedFile<T>>()
-
-    while (cursor.moveToNext()) {
-      val displayName = cursor.getString(2)
-      if (displayName.lowercase() !in lowerCaseNameSet) {
-        continue
-      }
-
-      val documentId = cursor.getString(0)
-      val mimeType = cursor.getString(1)
-      val lastModified = cursor.getLong(3)
-      val flags = cursor.getInt(4)
-      val size = cursor.getLong(5)
-
-      val fileUri = DocumentsContract.buildDocumentUriUsingTree(
-        dirUri,
-        documentId
-      )
-
-      val documentFile = DocumentFile.fromSingleUri(
-        appContext,
-        fileUri
-      )
-
-      if (documentFile == null) {
-        continue
-      }
-
-      val mapped = mapper(
-        documentFile,
-        PreloadedInfo(
-          documentId,
-          mimeType,
-          displayName,
-          lastModified,
-          flags,
-          size
+        val mapped = mapper(
+          documentFile,
+          PreloadedInfo(
+            documentId,
+            mimeType,
+            displayName,
+            cursor.getLong(3),
+            cursor.getInt(4),
+            cursor.getLong(5)
+          )
         )
-      )
 
-      if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
-        resultList.add(0, IteratedFile(mapped, true))
-      } else {
-        resultList += IteratedFile(mapped, false)
+        if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+          directories += mapped
+        } else {
+          files += mapped
+        }
       }
     }
-    return resultList
+
+    return directories + files
   }
 
   /**
@@ -401,10 +322,7 @@ object SAFHelper {
       while (cursor.moveToNext()) {
         val documentId = cursor.getString(0)
 
-        val documentUri = DocumentsContract.buildDocumentUriUsingTree(
-          parentUri,
-          documentId
-        )
+        val documentUri = childDocumentUri(parentUri, documentId)
 
         check(parentUri != documentUri) {
           "Result documentUri is the same as the parentUri, docUri = $documentUri"
@@ -460,12 +378,28 @@ object SAFHelper {
   }
 
   /**
-   * Uri to list the children of [parentUri]. [parentUri] may be either the tree uri itself
-   * (content://authority/tree/X) or a document inside the tree
-   * (content://authority/tree/X/document/Y).
+   * Uri to list the children of [parentUri]. [parentUri] may be the tree uri itself
+   * (content://authority/tree/X), a document inside the tree (content://authority/tree/X/document/Y)
+   * or a plain document (content://authority/document/Y).
    * */
   private fun childrenUri(parentUri: Uri): Uri {
+    if (!isTreeUri(parentUri)) {
+      return DocumentsContract.buildChildDocumentsUri(parentUri.authority, documentIdOf(parentUri))
+    }
+
     return DocumentsContract.buildChildDocumentsUriUsingTree(parentUri, documentIdOf(parentUri))
+  }
+
+  /**
+   * Uri of the document [documentId] inside [parentUri], in the same form as [parentUri] (inside the
+   * same tree, or a plain document uri when [parentUri] has no tree).
+   * */
+  private fun childDocumentUri(parentUri: Uri, documentId: String): Uri {
+    if (!isTreeUri(parentUri)) {
+      return DocumentsContract.buildDocumentUri(parentUri.authority, documentId)
+    }
+
+    return DocumentsContract.buildDocumentUriUsingTree(parentUri, documentId)
   }
 
   /**
@@ -532,8 +466,6 @@ object SAFHelper {
     val paths = uri.pathSegments
     return paths.size >= 2 && PATH_TREE == paths[0]
   }
-
-  private class IteratedFile<T>(val file: T, val isDirectory: Boolean)
 
   class PreloadedInfo(
     val documentId: String,

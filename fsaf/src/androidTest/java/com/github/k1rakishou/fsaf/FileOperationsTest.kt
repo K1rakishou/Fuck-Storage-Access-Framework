@@ -6,6 +6,7 @@ import com.github.k1rakishou.fsaf.file.DirectorySegment
 import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.FileDescriptorMode
 import com.github.k1rakishou.fsaf.file.FileSegment
+import com.github.k1rakishou.fsaf.util.SAFHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -277,6 +278,29 @@ class FileOperationsTest(private val backend: Backend) {
     }
 
     return names.filterNot { name -> name.contains('?') }
+  }
+
+  @Test
+  fun B14_findManyFilesInDir_ofNestedDirectory() {
+    if (!backend.isSaf) {
+      return
+    }
+
+    env.createOnDisk("top.txt")
+    env.createOnDisk("dir/a.txt")
+    env.createOnDisk("dir/B.txt")
+    env.createOnDisk("dir/c.txt")
+    env.mkdirsOnDisk("dir/sub")
+    val dir = env.fileManager.flattenSegments(env.baseDir.clone(segments("dir")))!! as ExternalFile
+
+    val found = SAFHelper.findManyFilesInDir(env.context, dir.getUri(), listOf("a.txt", "b.txt", "sub", "top.txt", "missing")) { _, info ->
+      info.displayName
+    }
+
+    // Directories first, names match case-insensitively, only children of dir
+    assertEquals("sub", found.first())
+    assertEquals(setOf("a.txt", "B.txt"), found.drop(1).toSet())
+    assertEquals(3, found.size)
   }
 
   @Test

@@ -248,11 +248,12 @@ class RawFileManager : BaseFileManager {
     val root = dir.getFileRoot<File>()
     check(root !is Root.FileRoot) { "listFiles() Cannot use listFiles with FileRoot" }
 
-    return toFile(dir.clone())
-      .listFiles()
-      ?.map { file -> RawFile(Root.DirRoot(file)) }
-      ?.sortedWith(RAW_FILES_COMPARATOR)
-      ?: emptyList()
+    val files = toFile(dir.clone()).listFiles()
+      ?: return emptyList()
+
+    // Directories first. Partitioned rather than sorted: one isDirectory (a syscall) per file.
+    val (directories, regularFiles) = files.partition { file -> file.isDirectory }
+    return (directories + regularFiles).map { file -> RawFile(Root.DirRoot(file)) }
   }
 
   override fun getParcelFileDescriptor(
@@ -309,18 +310,5 @@ class RawFileManager : BaseFileManager {
 
   companion object {
     private const val TAG = "RawFileManager"
-
-    private val RAW_FILES_COMPARATOR = Comparator<RawFile> { file1, file2 ->
-      val rawFile1 = file1.getFileRoot<File>().holder
-      val rawFile2 = file2.getFileRoot<File>().holder
-
-      if (rawFile1.isDirectory) {
-        return@Comparator -1
-      } else if (rawFile2.isDirectory) {
-        return@Comparator 1
-      }
-
-      return@Comparator 0
-    }
   }
 }

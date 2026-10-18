@@ -865,17 +865,18 @@ class FileManager(
    * Does not check whether either of the input files exist!
    * */
   fun areTheSame(file1: AbstractFile, file2: AbstractFile): Boolean {
-    if (getName(file1) != getName(file2)) {
-      // Names differ
-      return false
-    }
-
+    // Same kind of file: comparing the paths is enough (and doesn't need any IPC)
     if (file1 is RawFile && file2 is RawFile) {
       return file1.getFullPath() == file2.getFullPath()
     }
 
     if (file1 is ExternalFile && file2 is ExternalFile) {
       return file1.getFullPath() == file2.getFullPath()
+    }
+
+    if (getName(file1) != getName(file2)) {
+      // Names differ
+      return false
     }
 
     val (segmentsPath1, storageId1) = extractSegmentsPathAndStorageId(file1)

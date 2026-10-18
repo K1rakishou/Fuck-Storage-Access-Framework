@@ -1,6 +1,8 @@
 package com.github.k1rakishou.fsaf.manager.base_directory
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
@@ -34,39 +36,28 @@ open class DirectoryManager(
     baseDirList[clazz as Class<BaseDirectory>] = baseDirectory
   }
 
+  /**
+   * Whether the app can still read and write the tree [dirUri] belongs to. A single permission check
+   * instead of fetching every persisted grant of the app. Any grant counts, not only persisted ones:
+   * the app has access either way.
+   * */
   fun checkBaseDirSafStillHasPermissions(dirUri: Uri): Boolean {
     val treeUri = DocumentsContract.buildTreeDocumentUri(
       dirUri.authority,
       DocumentsContract.getTreeDocumentId(dirUri)
     )
 
-    var hasReadPermission = false
-    var hasWritePermission = false
+    val result = appContext.checkCallingOrSelfUriPermission(
+      treeUri,
+      Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    )
 
-    val foundTreeUriInPermitted = appContext.contentResolver.persistedUriPermissions.any { permission ->
-      if (permission.uri.toString() == treeUri.toString()) {
-        if (!permission.isReadPermission) {
-          Log.e(TAG, "SAF base directory ${treeUri} does not have read permission anymore!")
-        }
-
-        if (!permission.isWritePermission) {
-          Log.e(TAG, "SAF base directory ${treeUri} does not have write permission anymore!")
-        }
-
-        hasReadPermission = permission.isReadPermission
-        hasWritePermission = permission.isWritePermission
-
-        return@any true
-      }
-
-      return@any false
+    if (result != PackageManager.PERMISSION_GRANTED) {
+      Log.e(TAG, "SAF base directory ${treeUri} does not have read and write permissions anymore!")
+      return false
     }
 
-    if (!foundTreeUriInPermitted) {
-      Log.e(TAG, "SAF base directory ${treeUri} has no permissions whatsoever anymore!")
-    }
-
-    return hasReadPermission && hasWritePermission
+    return true
   }
 
   private fun checkConflictingPaths(baseDirectory: BaseDirectory) {

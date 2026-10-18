@@ -167,11 +167,8 @@ open class ExternalFileManager(
       return null
     }
 
-    val documentFile = if (segment.isFileName) {
-      DocumentFile.fromSingleUri(appContext, newUri)
-    } else {
-      DocumentFile.fromTreeUri(appContext, newUri)
-    } ?: return null
+    val documentFile = toDocumentFile(newUri, segment)
+      ?: return null
 
     val newRoot: Root<CachingDocumentFile> = if (segment.isFileName) {
       Root.FileRoot(CachingDocumentFile(appContext, documentFile), segment.name)
@@ -399,11 +396,7 @@ open class ExternalFileManager(
       // allow), keep what it created
     }
 
-    val createdFile = if (segment.isFileName) {
-      DocumentFile.fromSingleUri(appContext, newUri)
-    } else {
-      DocumentFile.fromTreeUri(appContext, newUri)
-    }
+    val createdFile = toDocumentFile(newUri, segment)
 
     if (createdFile == null) {
       Log.e(TAG, "create() Couldn't create DocumentFile out of uri, directoryUri = ${newUri}")
@@ -433,6 +426,15 @@ open class ExternalFileManager(
    * Looks the file up on the provider with fresh info (one query for path-based providers, one
    * directory listing per segment otherwise). Returns null if it does not exist.
    * */
+  private fun toDocumentFile(newUri: Uri, segment: Segment): DocumentFile? {
+    // fromTreeUri() only works for uris inside a tree, a directory may also be a plain document
+    return if (segment.isFileName || !SAFHelper.isTreeUri(newUri)) {
+      DocumentFile.fromSingleUri(appContext, newUri)
+    } else {
+      DocumentFile.fromTreeUri(appContext, newUri)
+    }
+  }
+
   /**
    * Throws [InvalidFileNameException] if [dir]'s provider would change any of [names] when creating
    * them (see [fatFileNameAuthorities]).

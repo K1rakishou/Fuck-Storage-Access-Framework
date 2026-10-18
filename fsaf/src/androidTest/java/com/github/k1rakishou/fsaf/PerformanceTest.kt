@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments
 import com.github.k1rakishou.fsaf.provider.FileBackedDocumentsProvider
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -162,6 +163,17 @@ class PerformanceTest(private val backend: Backend) {
     } else {
       assertBudget(stats, maxTotal = 3 * entries, maxChildRows = 4 * entries)
     }
+  }
+
+  @Test
+  fun P10_areTheSame_ofDifferentPaths_doesNotQuery() {
+    env.createOnDisk("a/file.txt")
+    env.createOnDisk("b/file.txt")
+    val a = env.baseDir.clone(segments("a"))
+    val b = env.baseDir.clone(segments("b"))
+
+    val stats = measure("areTheSame(different dirs)") { assertFalse(fm.areTheSame(a, b)) }
+    assertBudget(stats, maxTotal = 0)
   }
 
   @Test
