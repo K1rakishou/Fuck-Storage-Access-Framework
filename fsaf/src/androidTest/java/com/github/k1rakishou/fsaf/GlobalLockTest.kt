@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.os.SystemClock
@@ -36,7 +34,7 @@ class GlobalLockTest {
 
     val executor = Executors.newSingleThreadExecutor()
     try {
-      val slowCall = executor.submit<Int> { fm.listFiles(saf.baseDir).size }
+      val slowCall = executor.submit<Int> { fm.listFilesOrError(saf.baseDir).getOrThrow().size }
 
       // Let the slow listing start
       SystemClock.sleep(300)

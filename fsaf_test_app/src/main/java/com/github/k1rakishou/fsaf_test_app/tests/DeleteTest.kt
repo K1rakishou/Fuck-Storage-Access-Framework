@@ -30,80 +30,80 @@ class DeleteTest(
   }
 
   private fun test2(fileManager: FileManager, baseDir: AbstractFile) {
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/1.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/2.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/3.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/4.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/5.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/6.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/7.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/8.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/9.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/10.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/11.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/12.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/13.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/14.txt")) { "Create returned null" }
-    checkNotNull(fileManager.createUnsafe(baseDir, "/123/456/789/15.txt")) { "Create returned null" }
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/1.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/2.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/3.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/4.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/5.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/6.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/7.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/8.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/9.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/10.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/11.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/12.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/13.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/14.txt").getOrThrow()
+    fileManager.createUnsafeOrError(baseDir, "/123/456/789/15.txt").getOrThrow()
 
     val outerDirectory = baseDir.cloneUnsafe("123")
-    check(fileManager.delete(outerDirectory)) { "Couldn't delete 123 directory" }
+    fileManager.deleteOrError(outerDirectory).getOrThrow()
 
     check(!fileManager.exists(baseDir.cloneUnsafe("123"))) { "123 still exists" }
-    check(fileManager.findFile(baseDir, "123") == null) { "123 still exists" }
+    check(fileManager.findFileOrError(baseDir, "123").getOrThrow() == null) { "123 still exists" }
   }
 
   fun test1(fileManager: FileManager, baseDir: AbstractFile) {
-    val externalFile = fileManager.create(
+    val externalFile = fileManager.createOrError(
       baseDir,
       DirectorySegment("123"),
       DirectorySegment("456"),
       DirectorySegment("789"),
       FileSegment("test123.txt")
-    )
+    ).getOrThrow()
 
-    if (externalFile == null || !fileManager.exists(externalFile)) {
+    if (!fileManager.exists(externalFile)) {
       throw TestException("Couldn't create test123.txt")
     }
 
     kotlin.run {
-      val file = fileManager.newBaseDirectoryFile<TestBaseDirectory>()!!
+      val file = fileManager.newBaseDirectoryFileOrError<TestBaseDirectory>().getOrThrow()
         .cloneUnsafe("/123/456/678/test123.txt")
 
-      check(fileManager.delete(file)) { "Couldn't delete test123.txt" }
+      fileManager.deleteOrError(file).getOrThrow()
       check(!fileManager.exists(file)) { "test123.txt still exists" }
     }
 
     kotlin.run {
-      val file = fileManager.newBaseDirectoryFile<TestBaseDirectory>()!!
+      val file = fileManager.newBaseDirectoryFileOrError<TestBaseDirectory>().getOrThrow()
         .cloneUnsafe("/123/456/678")
 
-      check(fileManager.delete(file)) { "Couldn't delete 678" }
+      fileManager.deleteOrError(file).getOrThrow()
       check(!fileManager.exists(file)) { "678 still exists" }
     }
 
     kotlin.run {
-      val file = fileManager.newBaseDirectoryFile<TestBaseDirectory>()!!
+      val file = fileManager.newBaseDirectoryFileOrError<TestBaseDirectory>().getOrThrow()
         .cloneUnsafe("/123/456")
 
-      check(fileManager.delete(file)) { "Couldn't delete 456" }
+      fileManager.deleteOrError(file).getOrThrow()
       check(!fileManager.exists(file)) { "456 still exists" }
     }
 
     kotlin.run {
-      val file = fileManager.newBaseDirectoryFile<TestBaseDirectory>()!!
+      val file = fileManager.newBaseDirectoryFileOrError<TestBaseDirectory>().getOrThrow()
         .cloneUnsafe("/123")
 
-      check(fileManager.delete(file)) { "Couldn't delete 123" }
+      fileManager.deleteOrError(file).getOrThrow()
       check(!fileManager.exists(file)) { "123 still exists" }
     }
 
     kotlin.run {
-      val file = fileManager.newBaseDirectoryFile<TestBaseDirectory>()!!
+      val file = fileManager.newBaseDirectoryFileOrError<TestBaseDirectory>().getOrThrow()
         .cloneUnsafe("/123")
 
-      check(fileManager.delete(file)) { "fileManager.delete even though file shouldn't exist" }
+      fileManager.deleteOrError(file).getOrThrow()
     }
   }
 }

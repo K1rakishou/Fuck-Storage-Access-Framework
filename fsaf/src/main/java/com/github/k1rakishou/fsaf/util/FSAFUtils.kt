@@ -5,7 +5,7 @@ import java.io.File
 import java.util.regex.Pattern
 
 
-object FSAFUtils {
+internal object FSAFUtils {
 
   /**
    * I've encountered at least 3 different types of separators

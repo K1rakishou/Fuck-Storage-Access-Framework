@@ -33,14 +33,17 @@ import java.util.ArrayDeque
  * for files created through the snapshot. Changes made outside of the snapshot are not visible.
  *
  * Thread-safe: every operation holds this snapshot's lock (not a global one).
+ *
+ * Created with [com.github.k1rakishou.fsaf.FileManager.createSnapshotOrError]. The constructor
+ * lists the directories and throws an [FsafException] if that fails.
  * */
-class SnapshotFileManager(
+class SnapshotFileManager internal constructor(
   appContext: Context,
   directoryManager: DirectoryManager,
   private val snapshotRoot: CachingDocumentFile,
   includeSubDirs: Boolean,
-  pathBasedDocumentIdAuthorities: Set<String> = SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES,
-  fatFileNameAuthorities: Set<String> = SAFHelper.FAT_FILE_NAME_AUTHORITIES
+  pathBasedDocumentIdAuthorities: Set<String>,
+  fatFileNameAuthorities: Set<String>
 ) : ExternalFileManager(
   appContext,
   directoryManager,
@@ -60,7 +63,9 @@ class SnapshotFileManager(
     while (queue.isNotEmpty()) {
       val (directory, directoryKey) = queue.poll()!!
 
-      for (child in SAFHelper.listFilesFast(appContext, directory.uri(), false)) {
+      val children = SAFHelper.listFilesOrError(appContext, directory.uri()).getOrThrow()
+
+      for (child in children) {
         val name = child.name()
           ?: continue
 

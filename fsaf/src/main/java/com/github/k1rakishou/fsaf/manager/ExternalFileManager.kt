@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
+import com.github.k1rakishou.fsaf.FileManager
 import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
@@ -37,8 +38,8 @@ open class ExternalFileManager(
   protected val appContext: Context,
   @Suppress("unused") private val directoryManager: DirectoryManager,
   protected val pathBasedDocumentIdAuthorities: Set<String> =
-    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES,
-  protected val fatFileNameAuthorities: Set<String> = SAFHelper.FAT_FILE_NAME_AUTHORITIES
+    FileManager.DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES,
+  protected val fatFileNameAuthorities: Set<String> = FileManager.DEFAULT_FAT_FILE_NAME_AUTHORITIES
 ) : BaseFileManager {
   private val mimeTypeMap = MimeTypeMap.getSingleton()
 
@@ -500,7 +501,7 @@ open class ExternalFileManager(
     queue.add(dirUri)
 
     while (queue.isNotEmpty()) {
-      for (child in SAFHelper.listFilesFast(appContext, queue.poll()!!, false)) {
+      for (child in SAFHelper.listFilesOrError(appContext, queue.poll()!!).getOrDefault(emptyList())) {
         if (SAFHelper.documentIdOf(child.uri()) == documentId) {
           return true
         }

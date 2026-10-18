@@ -44,9 +44,8 @@ import java.util.concurrent.ConcurrentHashMap
 class FileManager(
   private val appContext: Context,
   private val directoryManager: DirectoryManager = DirectoryManager(appContext),
-  private val pathBasedDocumentIdAuthorities: Set<String> =
-    SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES,
-  private val fatFileNameAuthorities: Set<String> = SAFHelper.FAT_FILE_NAME_AUTHORITIES
+  private val pathBasedDocumentIdAuthorities: Set<String> = DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES,
+  private val fatFileNameAuthorities: Set<String> = DEFAULT_FAT_FILE_NAME_AUTHORITIES
 ) : BaseFileManager {
   private val managers = ConcurrentHashMap<FileManagerId, BaseFileManager>()
   private val externalFileManager: BaseFileManager = ExternalFileManager(
@@ -687,30 +686,51 @@ class FileManager(
    * created (RawFileManager will be returned instead). This method exists to make bulk
    * Storage Access Framework operations faster!
    *
+   * Fails with [FsafException.NotFound]/[FsafException.NotADirectory] if [dir] isn't an existing
+   * directory, or with whatever listing a directory failed with.
+   *
    * @note: In case of RawFile the Java File API will be used (instead of creating a snapshot) which
    * is pretty fast by itself. So no snapshot will be created in case of RawFile.
    * */
-  fun createSnapshot(dir: AbstractFile, includeSubDirs: Boolean = false): BaseFileManager {
-    require(isDirectory(dir)) { "dir is not a directory" }
+  @CheckResult
+  fun createSnapshotOrError(dir: AbstractFile, includeSubDirs: Boolean = false): Result<BaseFileManager> {
+    if (!exists(dir)) {
+      return Result.failure(FsafException.NotFound(dir.getFullPath()))
+    }
+
+    if (!isDirectory(dir)) {
+      return Result.failure(FsafException.NotADirectory(dir.getFullPath()))
+    }
 
     if (dir !is ExternalFile) {
-      return rawFileManager
+      return Result.success(rawFileManager)
     }
 
     // A dir that still has segments (e.g. baseDir.clone("sub")) has to be resolved first,
     // otherwise its root would be snapshotted
-    val snapshotRoot = checkNotNull(flattenSegmentsOrError(dir).getOrNull()) {
-      "createSnapshot() Couldn't resolve ${dir.getFullPath()}"
-    }
+    val snapshotRoot = flattenSegmentsOrError(dir)
+      .getOrElse { error -> return Result.failure(error) }
+      ?: return Result.failure(FsafException.NotFound(dir.getFullPath()))
 
-    return SnapshotFileManager(
-      appContext,
-      directoryManager,
-      snapshotRoot.getFileRoot<CachingDocumentFile>().holder,
-      includeSubDirs,
-      pathBasedDocumentIdAuthorities,
-      fatFileNameAuthorities
-    )
+    // The constructor lists the directories, a failure there is thrown as an FsafException
+    return fsafCatching(dir.getFullPath()) {
+      SnapshotFileManager(
+        appContext,
+        directoryManager,
+        snapshotRoot.getFileRoot<CachingDocumentFile>().holder,
+        includeSubDirs,
+        pathBasedDocumentIdAuthorities,
+        fatFileNameAuthorities
+      )
+    }
+  }
+
+  /**
+   * @throws FsafException if the snapshot can't be created (see [createSnapshotOrError])
+   * */
+  @Deprecated("Use createSnapshotOrError()", ReplaceWith("createSnapshotOrError(dir, includeSubDirs).getOrThrow()"))
+  fun createSnapshot(dir: AbstractFile, includeSubDirs: Boolean = false): BaseFileManager {
+    return createSnapshotOrError(dir, includeSubDirs).getOrThrow()
   }
 
   /**
@@ -806,5 +826,21 @@ class FileManager(
 
   companion object {
     private const val TAG = "FileManager"
+
+    /**
+     * Default for the pathBasedDocumentIdAuthorities parameter: providers whose document ids are
+     * built from file paths ("primary:Download/dir/file.txt"), so a child's id can be built
+     * directly instead of listing every directory on the way. Add yours with
+     * `DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES + "my.authority"`.
+     * */
+    @JvmField
+    val DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES: Set<String> = setOf(StorageLocations.EXTERNAL_STORAGE_AUTHORITY)
+
+    /**
+     * Default for the fatFileNameAuthorities parameter: providers that replace characters invalid on
+     * FAT with '_' when creating a document ("a:b.txt" becomes "a_b.txt").
+     * */
+    @JvmField
+    val DEFAULT_FAT_FILE_NAME_AUTHORITIES: Set<String> = setOf(StorageLocations.EXTERNAL_STORAGE_AUTHORITY)
   }
 }

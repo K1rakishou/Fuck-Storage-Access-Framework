@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.provider.DocumentsContract
@@ -30,11 +28,9 @@ class ConcurrencyTest(private val backend: Backend) {
   @Test
   fun T3_T4_concurrentCreateOfSamePath_createsExactlyOneOfEach() {
     repeat(ROUNDS) { round ->
-      val results = runConcurrently(THREADS) {
-        fm.create(env.baseDir, segments("round$round/a/b/file.txt"))
+      runConcurrently(THREADS) {
+        fm.createOrError(env.baseDir, segments("round$round/a/b/file.txt")).getOrThrow()
       }
-
-      assertTrue("create returned null in round $round", results.all { it != null })
 
       // No "a (1)", "b (1)" or "file (1).txt" duplicates
       var dir = env.rootDir.resolve("round$round")
@@ -51,13 +47,11 @@ class ConcurrencyTest(private val backend: Backend) {
     val managers = (0 until THREADS).map { TestEnvironment.newFileManager() }
 
     repeat(ROUNDS) { round ->
-      val results = runConcurrently(THREADS) { thread ->
+      runConcurrently(THREADS) { thread ->
         val manager = managers[thread]
-        val baseDir = if (backend.isSaf) manager.fromUri(env.treeUri())!! else manager.fromRawFile(env.rootDir)
-        manager.create(baseDir, segments("round$round/a/b/file.txt"))
+        val baseDir = if (backend.isSaf) manager.fromUriOrError(env.treeUri()).getOrThrow() else manager.fromRawFile(env.rootDir)
+        manager.createOrError(baseDir, segments("round$round/a/b/file.txt")).getOrThrow()
       }
-
-      assertTrue("create returned null in round $round", results.all { it != null })
 
       var dir = env.rootDir.resolve("round$round")
       for (expected in listOf("a", "b", "file.txt")) {
@@ -75,19 +69,17 @@ class ConcurrencyTest(private val backend: Backend) {
 
     // The same directory reached through two different trees (e.g. the user granted both a folder
     // and its parent): same document, different uris
-    val sub = fm.create(env.baseDir, segments("sub"))!! as ExternalFile
+    val sub = fm.createOrError(env.baseDir, segments("sub")).getOrThrow() as ExternalFile
     val subDocId = DocumentsContract.getDocumentId(sub.getUri())
-    val throughParentTree = fm.fromUri(sub.getUri())!!
-    val throughOwnTree = fm.fromUri(DocumentsContract.buildTreeDocumentUri(backend.authority, subDocId))!!
+    val throughParentTree = fm.fromUriOrError(sub.getUri()).getOrThrow()
+    val throughOwnTree = fm.fromUriOrError(DocumentsContract.buildTreeDocumentUri(backend.authority, subDocId)).getOrThrow()
     assertNotEquals(throughParentTree.getFullPath(), throughOwnTree.getFullPath())
 
     repeat(ROUNDS) { round ->
-      val results = runConcurrently(THREADS) { thread ->
+      runConcurrently(THREADS) { thread ->
         val baseDir = if (thread % 2 == 0) throughParentTree else throughOwnTree
-        fm.create(baseDir, segments("round$round/a/b/file.txt"))
+        fm.createOrError(baseDir, segments("round$round/a/b/file.txt")).getOrThrow()
       }
-
-      assertTrue("create returned null in round $round", results.all { it != null })
 
       var dir = env.rootDir.resolve("sub/round$round")
       for (expected in listOf("a", "b", "file.txt")) {
@@ -99,11 +91,11 @@ class ConcurrencyTest(private val backend: Backend) {
 
   @Test
   fun concurrentCreateOfDifferentFiles_inSameDirectory_allSucceed() {
-    val dir = fm.create(env.baseDir, segments("dir"))!!
+    val dir = fm.createOrError(env.baseDir, segments("dir")).getOrThrow()
 
     runConcurrently(THREADS) { thread ->
       for (i in 0 until FILES_PER_THREAD) {
-        val file = fm.create(dir, FileSegment("t${thread}_$i.txt"))!!
+        val file = fm.createOrError(dir, FileSegment("t${thread}_$i.txt")).getOrThrow()
         env.write(file, "$thread/$i")
       }
     }
@@ -121,7 +113,7 @@ class ConcurrencyTest(private val backend: Backend) {
   @Test
   fun concurrentReadsAndWrites_ofDifferentFiles_areConsistent() {
     val files = (0 until THREADS).map { i ->
-      fm.create(env.baseDir, segments("dir$i/file.txt"))!!
+      fm.createOrError(env.baseDir, segments("dir$i/file.txt")).getOrThrow()
     }
 
     runConcurrently(THREADS) { thread ->
@@ -132,7 +124,7 @@ class ConcurrencyTest(private val backend: Backend) {
         assertEquals(content, env.read(file))
         assertTrue(fm.exists(file))
         assertEquals(content.length.toLong(), fm.getLength(file))
-        fm.listFiles(env.baseDir)
+        fm.listFilesOrError(env.baseDir).getOrThrow()
       }
     }
   }
@@ -141,9 +133,9 @@ class ConcurrencyTest(private val backend: Backend) {
   fun concurrentCreateAndDelete_doNotCrash() {
     runConcurrently(THREADS) { thread ->
       repeat(20) { iteration ->
-        val file: AbstractFile = fm.create(env.baseDir, segments("shared/t$thread/f$iteration.txt"))!!
-        fm.listFiles(env.baseDir.clone(segments("shared")))
-        assertTrue(fm.delete(file))
+        val file: AbstractFile = fm.createOrError(env.baseDir, segments("shared/t$thread/f$iteration.txt")).getOrThrow()
+        fm.listFilesOrError(env.baseDir.clone(segments("shared"))).getOrThrow()
+        fm.deleteOrError(file).getOrThrow()
       }
     }
   }

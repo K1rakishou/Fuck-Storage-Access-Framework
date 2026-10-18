@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.os.SystemClock
@@ -41,7 +39,7 @@ class SnapshotBenchmarkTest(private val backend: Backend) {
     fun runLookups(manager: BaseFileManager): Int {
       var correct = 0
       for (path in paths) {
-        if (manager.exists(path) && manager.getLength(path) >= 0 && manager.getName(path) != null) {
+        if (manager.exists(path) && manager.getLength(path) >= 0 && manager.getNameOrError(path).getOrThrow().isNotEmpty()) {
           correct++
         }
       }
@@ -53,7 +51,7 @@ class SnapshotBenchmarkTest(private val backend: Backend) {
     log("A lookupByPath", "plain FileManager", plain, LOOKUPS)
 
     var snapshot: BaseFileManager? = null
-    val creation = measure { snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true); 0 }
+    val creation = measure { snapshot = fm.createSnapshotOrError(env.baseDir, includeSubDirs = true).getOrThrow(); 0 }
     val lookups = measure { runLookups(snapshot!!) }
     log("A lookupByPath", "snapshot creation", creation, null)
     log("A lookupByPath", "snapshot lookups", lookups, LOOKUPS)
@@ -66,8 +64,8 @@ class SnapshotBenchmarkTest(private val backend: Backend) {
     fun runInspection(manager: BaseFileManager): Int {
       var correct = 0
       for (d in 0 until DIRS) {
-        val dir = fm.flattenSegments(env.baseDir.clone(DirectorySegment("dir_$d")))!!
-        for (file in manager.listFiles(dir)) {
+        val dir = fm.flattenSegmentsOrError(env.baseDir.clone(DirectorySegment("dir_$d"))).getOrThrow()!!
+        for (file in manager.listFilesOrError(dir).getOrThrow()) {
           if (manager.getLength(file) >= 0 && manager.lastModified(file) > 0) {
             correct++
           }
@@ -83,7 +81,7 @@ class SnapshotBenchmarkTest(private val backend: Backend) {
     log("B listThenInspect", "plain FileManager", plain, total)
 
     var snapshot: BaseFileManager? = null
-    val creation = measure { snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true); 0 }
+    val creation = measure { snapshot = fm.createSnapshotOrError(env.baseDir, includeSubDirs = true).getOrThrow(); 0 }
     val inspection = measure { runInspection(snapshot!!) }
     log("B listThenInspect", "snapshot creation", creation, null)
     log("B listThenInspect", "snapshot inspection", inspection, total)

@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.provider.DocumentsContract
@@ -21,20 +19,18 @@ class PlainDocumentUriTest(private val backend: Backend) {
   private val env = TestEnvironment(backend)
   private val fm = env.fileManager
 
-  private val dir = checkNotNull(fm.fromUri(DocumentsContract.buildDocumentUri(backend.authority, backend.treeDocId))) {
-    "fromUri() of the plain document uri returned null"
-  }
+  private val dir = fm.fromUriOrError(DocumentsContract.buildDocumentUri(backend.authority, backend.treeDocId)).getOrThrow()
 
   @Test
   fun listAndFind() {
     env.createOnDisk("a/b/file.txt", "content")
     env.createOnDisk("top.txt", "top")
 
-    assertEquals(listOf("a", "top.txt"), fm.listFiles(dir).map { file -> fm.getName(file) })
+    assertEquals(listOf("a", "top.txt"), fm.listFilesOrError(dir).getOrThrow().map { file -> fm.getNameOrError(file).getOrThrow() })
 
-    val a = fm.findFile(dir, "a")
+    val a = fm.findFileOrError(dir, "a").getOrThrow()
     assertNotNull(a)
-    assertEquals(listOf("b"), fm.listFiles(a!!).map { file -> fm.getName(file) })
+    assertEquals(listOf("b"), fm.listFilesOrError(a!!).getOrThrow().map { file -> fm.getNameOrError(file).getOrThrow() })
 
     val deep = dir.clone(segments("a/b/file.txt"))
     assertTrue(fm.exists(deep))
@@ -44,16 +40,15 @@ class PlainDocumentUriTest(private val backend: Backend) {
 
   @Test
   fun createWriteDelete() {
-    val created = fm.create(dir, segments("x/y/file.txt"))
-    assertNotNull(created)
-    env.write(created!!, "content")
+    val created = fm.createOrError(dir, segments("x/y/file.txt")).getOrThrow()
+    env.write(created, "content")
     assertEquals("content", env.rootDir.resolve("x/y/file.txt").readText())
 
     // Again, must reuse what's there
-    assertNotNull(fm.create(dir, segments("x/y/file.txt")))
+    fm.createOrError(dir, segments("x/y/file.txt")).getOrThrow()
     assertEquals(listOf("y"), env.rootDir.resolve("x").list()!!.toList())
 
-    assertTrue(fm.delete(dir.clone(segments("x"))))
+    fm.deleteOrError(dir.clone(segments("x"))).getOrThrow()
     assertFalse(env.rootDir.resolve("x").exists())
   }
 
@@ -61,7 +56,7 @@ class PlainDocumentUriTest(private val backend: Backend) {
   fun snapshot() {
     env.createOnDisk("a/file.txt", "content")
 
-    val snapshot = fm.createSnapshot(dir, includeSubDirs = true)
+    val snapshot = fm.createSnapshotOrError(dir, includeSubDirs = true).getOrThrow()
     assertTrue(snapshot.exists(dir.clone(segments("a/file.txt"))))
     assertEquals(7L, snapshot.getLength(dir.clone(segments("a/file.txt"))))
   }

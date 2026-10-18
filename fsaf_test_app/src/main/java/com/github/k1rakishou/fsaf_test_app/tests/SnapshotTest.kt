@@ -33,23 +33,23 @@ class SnapshotTest(
   }
 
   private fun test2(fileManager: FileManager, baseDir: AbstractFile) {
-    val snapshotFileManager = fileManager.createSnapshot(baseDir, true)
+    val snapshotFileManager = fileManager.createSnapshotOrError(baseDir, true).getOrThrow()
     val testString = "test string"
 
-    snapshotFileManager.create(baseDir, listOf(DirectorySegment("123")))!!.also { innerDir1 ->
-      snapshotFileManager.create(innerDir1, listOf(FileSegment("test.txt")))!!.also { file ->
+    snapshotFileManager.createOrError(baseDir, listOf(DirectorySegment("123"))).getOrThrow().also { innerDir1 ->
+      snapshotFileManager.createOrError(innerDir1, listOf(FileSegment("test.txt"))).getOrThrow().also { file ->
         check(snapshotFileManager.canRead(file)) { "cannot read ${file.getFullPath()}" }
         check(snapshotFileManager.canWrite(file)) { "cannot write to ${file.getFullPath()}" }
         check(snapshotFileManager.isFile(file)) { "file ${file.getFullPath()} is not a file" }
         check(!snapshotFileManager.isDirectory(file)) { "file ${file.getFullPath()} is a directory" }
 
-        snapshotFileManager.getOutputStream(file)!!.use { stream ->
+        snapshotFileManager.getOutputStreamOrError(file).getOrThrow().use { stream ->
           DataOutputStream(stream).use { dos ->
             dos.writeUTF(testString)
           }
         }
 
-        snapshotFileManager.getInputStream(file)!!.use { stream ->
+        snapshotFileManager.getInputStreamOrError(file).getOrThrow().use { stream ->
           DataInputStream(stream).use { dis ->
             val actual = dis.readUTF()
 
@@ -57,11 +57,11 @@ class SnapshotTest(
           }
         }
 
-        check(snapshotFileManager.delete(file)) { "Couldn't delete ${file.getFullPath()}" }
+        snapshotFileManager.deleteOrError(file).getOrThrow()
         check(!snapshotFileManager.exists(file)) { "file ${file.getFullPath()} still exists" }
       }
 
-      check(snapshotFileManager.delete(innerDir1)) { "Couldn't delete ${innerDir1.getFullPath()}" }
+      snapshotFileManager.deleteOrError(innerDir1).getOrThrow()
       check(!snapshotFileManager.exists(innerDir1)) { "directory ${innerDir1} still exists" }
     }
 
@@ -69,29 +69,29 @@ class SnapshotTest(
   }
 
   private fun test1(fileManager: FileManager, baseDir: AbstractFile) {
-    val dir = fileManager.createDir(
+    val dir = fileManager.createDirOrError(
       baseDir,
       "test"
-    )
+    ).getOrThrow()
 
-    if (dir == null || !fileManager.exists(dir) || !fileManager.isDirectory(dir)) {
+    if (!fileManager.exists(dir) || !fileManager.isDirectory(dir)) {
       throw TestException("Couldn't create directory")
     }
 
     createFiles(fileManager, dir)
 
-    val snapshotFileManager = fileManager.createSnapshot(dir, true)
-    val innerDir1 = snapshotFileManager.listFiles(dir).firstOrNull()
+    val snapshotFileManager = fileManager.createSnapshotOrError(dir, true).getOrThrow()
+    val innerDir1 = snapshotFileManager.listFilesOrError(dir).getOrThrow().firstOrNull()
       ?: throw TestException("Failed to find inner_dir1")
-    val innerDir2 = snapshotFileManager.listFiles(innerDir1).firstOrNull()
+    val innerDir2 = snapshotFileManager.listFilesOrError(innerDir1).getOrThrow().firstOrNull()
       ?: throw TestException("Failed to find inner_dir2")
 
-    val files = snapshotFileManager.listFiles(innerDir2)
+    val files = snapshotFileManager.listFilesOrError(innerDir2).getOrThrow()
     val tests = 5
 
     for (i in 0 until tests) {
       val time = measureTimeMillis {
-        val fileNames = files.map { file -> fileManager.getName(file) }.toSet()
+        val fileNames = files.map { file -> fileManager.getNameOrError(file).getOrThrow() }.toSet()
 
         for ((index, file) in files.withIndex()) {
           val expectedName = "${index}.txt"
@@ -131,37 +131,34 @@ class SnapshotTest(
   ) {
     val count = 25
 
-    val innerDir1 = fileManager.createDir(dir, "inner_dir1")
-      ?: throw TestException("Failed to create innerDir1")
-    val innerDir2 = fileManager.createDir(innerDir1, "innerDir2")
-      ?: throw TestException("Failed to create innerDir2")
+    val innerDir1 = fileManager.createDirOrError(dir, "inner_dir1").getOrThrow()
+    val innerDir2 = fileManager.createDirOrError(innerDir1, "innerDir2").getOrThrow()
 
     for (i in 0 until count) {
       val fileName = "${i}.txt"
 
-      val createdFile = fileManager.createFile(
+      val createdFile = fileManager.createFileOrError(
         innerDir2,
         fileName
-      )
+      ).getOrThrow()
 
-      if (createdFile == null
-        || !fileManager.exists(createdFile)
+      if (!fileManager.exists(createdFile)
         || !fileManager.isFile(createdFile)
       ) {
         throw TestException("Couldn't create file name")
       }
 
-      if (fileManager.getName(createdFile) != fileName) {
-        throw TestException("Bad name ${fileManager.getName(createdFile)}")
+      if (fileManager.getNameOrError(createdFile).getOrThrow() != fileName) {
+        throw TestException("Bad name ${fileManager.getNameOrError(createdFile).getOrThrow()}")
       }
 
-      fileManager.getOutputStream(createdFile)?.use { os ->
+      fileManager.getOutputStreamOrError(createdFile).getOrThrow().use { os ->
         DataOutputStream(os).use { dos ->
           dos.writeUTF(fileName)
         }
-      } ?: throw TestException("Couldn't get output stream, file = ${createdFile.getFullPath()}")
+      }
 
-      fileManager.getInputStream(createdFile)?.use { `is` ->
+      fileManager.getInputStreamOrError(createdFile).getOrThrow().use { `is` ->
         DataInputStream(`is`).use { dis ->
           val readString = dis.readUTF()
 
@@ -169,7 +166,7 @@ class SnapshotTest(
             throw TestException("Wrong value read, expected = ${fileName}, actual = ${readString}")
           }
         }
-      } ?: throw TestException("Couldn't get input stream, file = ${createdFile.getFullPath()}")
+      }
     }
   }
 

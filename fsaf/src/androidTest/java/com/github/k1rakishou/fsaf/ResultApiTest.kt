@@ -87,15 +87,15 @@ class ResultApiTest(private val backend: Backend) {
   @Test
   fun delete() {
     // Already gone counts as deleted
-    assertTrue(fm.deleteOrError(env.baseDir.clone(segments("missing"))).isSuccess)
+    fm.deleteOrError(env.baseDir.clone(segments("missing"))).getOrThrow()
 
     env.createOnDisk("dir/file.txt")
     assertFailure(FsafException.NotADirectory::class, fm.deleteContentOrError(env.baseDir.clone(segments("dir/file.txt"))))
     assertFailure(FsafException.NotFound::class, fm.deleteContentOrError(env.baseDir.clone(segments("missing"))))
 
-    assertTrue(fm.deleteContentOrError(env.baseDir.clone(segments("dir"))).isSuccess)
+    fm.deleteContentOrError(env.baseDir.clone(segments("dir"))).getOrThrow()
     assertTrue(env.rootDir.resolve("dir").list()!!.isEmpty())
-    assertTrue(fm.deleteOrError(env.baseDir.clone(segments("dir"))).isSuccess)
+    fm.deleteOrError(env.baseDir.clone(segments("dir"))).getOrThrow()
     assertTrue(!env.rootDir.resolve("dir").exists())
   }
 
@@ -128,7 +128,7 @@ class ResultApiTest(private val backend: Backend) {
     }
 
     env.createOnDisk("dir/file.txt", "content")
-    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+    val snapshot = fm.createSnapshotOrError(env.baseDir, includeSubDirs = true).getOrThrow()
 
     assertFailure(FsafException.NotFound::class, snapshot.getInputStreamOrError(env.baseDir.clone(segments("missing.txt"))))
     assertFailure(FsafException.NotAFile::class, snapshot.getInputStreamOrError(env.baseDir.clone(segments("dir"))))
@@ -147,7 +147,7 @@ class ResultApiTest(private val backend: Backend) {
     assertFailure(FsafException.NotFound::class, fm.copyFileContentsOrError(env.baseDir.clone(segments("missing.txt")), env.baseDir.clone(segments("src/a/file.txt"))))
 
     val dest = fm.createOrError(env.baseDir, segments("dest")).getOrThrow()
-    assertTrue(fm.copyDirectoryWithContentOrError(source, dest, true).isSuccess)
+    fm.copyDirectoryWithContentOrError(source, dest, true).getOrThrow()
     assertEquals("content", env.rootDir.resolve("dest/a/file.txt").readText())
   }
 
@@ -163,7 +163,7 @@ class ResultApiTest(private val backend: Backend) {
     }
 
     assertFailure(FsafException.NotFound::class, fm.fromUriOrError(Uri.parse("content://${backend.authority}/tree/nope/document/nope")))
-    assertTrue(fm.fromUriOrError(env.treeUri()).isSuccess)
+    fm.fromUriOrError(env.treeUri()).getOrThrow()
   }
 
   companion object {

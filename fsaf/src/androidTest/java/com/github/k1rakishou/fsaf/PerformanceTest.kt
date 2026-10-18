@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.net.Uri
@@ -101,7 +99,7 @@ class PerformanceTest(private val backend: Backend) {
     env.createOnDisk("dir/file.txt")
     val file = env.baseDir.clone(segments("dir/file.txt"))
 
-    val stats = measure("delete") { assertTrue(fm.delete(file)) }
+    val stats = measure("delete") { fm.deleteOrError(file).getOrThrow() }
 
     if (pathIds) {
       // 1 lookup + 1 deleteDocument
@@ -114,9 +112,9 @@ class PerformanceTest(private val backend: Backend) {
   @Test
   fun P3_fromUri_thenBasicProperties() {
     val stats = measure("fromUri + isDirectory + getName") {
-      val dir = fm.fromUri(env.treeUri())!!
+      val dir = fm.fromUriOrError(env.treeUri()).getOrThrow()
       assertTrue(fm.isDirectory(dir))
-      fm.getName(dir)
+      fm.getNameOrError(dir).getOrThrow()
     }
 
     assertBudget(stats, maxTotal = 1)
@@ -125,14 +123,14 @@ class PerformanceTest(private val backend: Backend) {
   @Test
   fun P3_fromUri_ofFile() {
     env.createOnDisk("dir/file.txt", "content")
-    val created = fm.flattenSegments(env.baseDir.clone(segments("dir/file.txt")))!!
+    val created = fm.flattenSegmentsOrError(env.baseDir.clone(segments("dir/file.txt"))).getOrThrow()!!
     val uri = Uri.parse(created.getFullPath())
     env.resetStats()
 
     val stats = measure("fromUri(file) + isFile + getName + getLength") {
-      val file = fm.fromUri(uri)!!
+      val file = fm.fromUriOrError(uri).getOrThrow()
       assertTrue(fm.isFile(file))
-      fm.getName(file)
+      fm.getNameOrError(file).getOrThrow()
       fm.getLength(file)
     }
 
@@ -150,12 +148,12 @@ class PerformanceTest(private val backend: Backend) {
     }
 
     val source = rawEnv.baseDir.clone(segments("src"))
-    val dest = fm.create(env.baseDir, segments("dest"))!!
+    val dest = fm.createOrError(env.baseDir, segments("dest")).getOrThrow()
     env.resetStats()
 
     val entries = 3 * (2 + COPY_FILES_PER_DIR)
     val stats = measure("copyDirectoryWithContent($entries entries into SAF)") {
-      assertTrue(fm.copyDirectoryWithContent(source, dest, recursively = true))
+      fm.copyDirectoryWithContentOrError(source, dest, recursively = true).getOrThrow()
     }
 
     // Unavoidable per entry: createDocument, plus openDocument for files. Path resolution must
@@ -185,7 +183,7 @@ class PerformanceTest(private val backend: Backend) {
     }
 
     // Already resolved files, so only the stream opening itself is measured
-    val files = fm.listFiles(env.baseDir.clone(segments("dir")))
+    val files = fm.listFilesOrError(env.baseDir.clone(segments("dir"))).getOrThrow()
 
     val stats = measure("read + write $STREAM_FILES resolved files") {
       for (file in files) {

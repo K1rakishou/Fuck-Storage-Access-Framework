@@ -11,7 +11,7 @@ import java.io.File
  * Java File so it doesn't need this at all. That's because ExternalFile is really slow when you
  * want to search for many files.
  * */
-class FastFileSearchTree<T>(
+internal class FastFileSearchTree<T>(
   val root: FastFileSearchTreeNode<T> =
     FastFileSearchTreeNode(segmentName = FastFileSearchTreeNode.ROOT)
 ) {
@@ -127,7 +127,7 @@ class FastFileSearchTree<T>(
   }
 }
 
-class FastFileSearchTreeNode<V>(
+internal class FastFileSearchTreeNode<V>(
   // Current directory segment
   private var segmentName: String? = null,
   // Parent directory

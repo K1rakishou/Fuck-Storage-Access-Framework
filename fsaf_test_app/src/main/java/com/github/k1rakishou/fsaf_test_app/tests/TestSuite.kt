@@ -34,12 +34,12 @@ class TestSuite(
       runTestsWithSAFFiles(fileManager, baseDirSAF, baseDirFile)
       runTestsWithJavaFiles(fileManager, baseDirSAF, baseDirFile)
 
-      check(fileManager.deleteContent(baseDirFile)) { "deleteContent baseDirFile returned false" }
-      check(fileManager.deleteContent(baseDirSAF)) { "deleteContent baseDirSAF returned false" }
+      fileManager.deleteContentOrError(baseDirFile).getOrThrow()
+      fileManager.deleteContentOrError(baseDirSAF).getOrThrow()
 
       if (baseDirSAF is ExternalFile) {
         val baseDirUri = Uri.parse(baseDirSAF.getFullPath())
-        val dir = checkNotNull(fileManager.fromUri(baseDirUri)) { "fileManager.fromUri(${baseDirUri}) failure" }
+        val dir = fileManager.fromUriOrError(baseDirUri).getOrThrow()
 
         check(fileManager.exists(dir)) { "Does not exist" }
         check(fileManager.isDirectory(dir)) { "Not a dir" }

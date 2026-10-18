@@ -12,14 +12,14 @@ abstract class BaseTest(
   }
 
   protected fun checkDirEmpty(fileManager: FileManager, dir: AbstractFile) {
-    val files = fileManager.listFiles(dir)
+    val files = fileManager.listFilesOrError(dir).getOrThrow()
     if (files.isNotEmpty()) {
       throw TestException("Couldn't not delete some files in the base directory: ${files}")
     }
   }
 
   protected fun runTest(fileManager: FileManager, dir: AbstractFile, block: () -> Unit) {
-    fileManager.deleteContent(dir)
+    fileManager.deleteContentOrError(dir).getOrThrow()
 
     block()
   }

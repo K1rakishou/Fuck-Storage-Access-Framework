@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.net.Uri
@@ -9,7 +7,6 @@ import com.github.k1rakishou.fsaf.file.ExternalFile
 import com.github.k1rakishou.fsaf.file.FileDescriptorMode
 import com.github.k1rakishou.fsaf.file.FileSegment
 import com.github.k1rakishou.fsaf.manager.BaseFileManager
-import com.github.k1rakishou.fsaf.util.SAFHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -33,7 +30,7 @@ class FileOperationsTest(private val backend: Backend) {
 
   @Test
   fun createNestedFile_propertiesAreCorrect() {
-    val file = fm.create(env.baseDir, segments("a/b/c/file.txt"))!!
+    val file = fm.createOrError(env.baseDir, segments("a/b/c/file.txt")).getOrThrow()
     env.write(file, "12345")
 
     // Unflattened path (root + segments) and the file returned by create() must agree
@@ -42,7 +39,7 @@ class FileOperationsTest(private val backend: Backend) {
       assertTrue(fm.exists(f))
       assertTrue(fm.isFile(f))
       assertFalse(fm.isDirectory(f))
-      assertEquals("file.txt", fm.getName(f))
+      assertEquals("file.txt", fm.getNameOrError(f).getOrThrow())
       assertEquals(5L, fm.getLength(f))
       assertTrue(fm.canRead(f))
       assertTrue(fm.canWrite(f))
@@ -52,7 +49,7 @@ class FileOperationsTest(private val backend: Backend) {
     assertTrue(fm.exists(dir))
     assertTrue(fm.isDirectory(dir))
     assertFalse(fm.isFile(dir))
-    assertEquals("b", fm.getName(dir))
+    assertEquals("b", fm.getNameOrError(dir).getOrThrow())
   }
 
   @Test
@@ -60,8 +57,7 @@ class FileOperationsTest(private val backend: Backend) {
     env.mkdirsOnDisk("a")
     val dirWithSegments = env.baseDir.clone(DirectorySegment("a"))
 
-    val file = fm.create(dirWithSegments, listOf(FileSegment("file.txt")))
-    assertNotNull(file)
+    val file = fm.createOrError(dirWithSegments, listOf(FileSegment("file.txt"))).getOrThrow()
 
     assertTrue("file must be created inside a/", env.rootDir.resolve("a/file.txt").exists())
     assertFalse(env.rootDir.resolve("file.txt").exists())
@@ -71,12 +67,12 @@ class FileOperationsTest(private val backend: Backend) {
   fun B19_create_ofExistingFileWithoutSegments_returnsIt() {
     env.createOnDisk("file.txt", "content")
     val file = if (backend.isSaf) {
-      fm.flattenSegments(env.baseDir.clone(segments("file.txt")))!!
+      fm.flattenSegmentsOrError(env.baseDir.clone(segments("file.txt"))).getOrThrow()!!
     } else {
       fm.fromRawFile(env.rootDir.resolve("file.txt"))
     }
 
-    assertEquals(file, fm.getExternalOrRawManager(file).create(file))
+    assertEquals(file, fm.getExternalOrRawManager(file).createOrError(file).getOrThrow())
     assertEquals("content", env.read(file))
   }
 
@@ -85,8 +81,8 @@ class FileOperationsTest(private val backend: Backend) {
 
   @Test
   fun createIsIdempotent() {
-    val first = fm.create(env.baseDir, segments("a/b/file.txt"))!!
-    val second = fm.create(env.baseDir, segments("a/b/file.txt"))!!
+    val first = fm.createOrError(env.baseDir, segments("a/b/file.txt")).getOrThrow()
+    val second = fm.createOrError(env.baseDir, segments("a/b/file.txt")).getOrThrow()
 
     assertEquals(first, second)
     assertEquals(listOf("file.txt"), env.rootDir.resolve("a/b").list()!!.toList())
@@ -99,12 +95,12 @@ class FileOperationsTest(private val backend: Backend) {
     assertFalse(fm.exists(missing))
     assertFalse(fm.isFile(missing))
     assertFalse(fm.isDirectory(missing))
-    assertNull(fm.getInputStream(missing))
+    assertTrue(fm.getInputStreamOrError(missing).exceptionOrNull() is FsafException.NotFound)
   }
 
   @Test
   fun writeThenRead_roundTrip() {
-    val file = fm.create(env.baseDir, segments("file.bin"))!!
+    val file = fm.createOrError(env.baseDir, segments("file.bin")).getOrThrow()
     val content = (0 until 100_000).joinToString(separator = ",")
 
     env.write(file, content)
@@ -113,7 +109,7 @@ class FileOperationsTest(private val backend: Backend) {
 
   @Test
   fun B3_overwriteWithShorterContent_truncatesFile() {
-    val file = fm.create(env.baseDir, segments("file.txt"))!!
+    val file = fm.createOrError(env.baseDir, segments("file.txt")).getOrThrow()
     env.write(file, "a much longer original content")
     env.write(file, "short")
 
@@ -125,10 +121,10 @@ class FileOperationsTest(private val backend: Backend) {
   fun B4_deleteListedFile_thenExistsReturnsFalse() {
     env.createOnDisk("file.txt", "content")
 
-    val listed = fm.listFiles(env.baseDir).single()
+    val listed = fm.listFilesOrError(env.baseDir).getOrThrow().single()
     assertTrue(fm.exists(listed))
 
-    assertTrue(fm.delete(listed))
+    fm.deleteOrError(listed).getOrThrow()
     assertFalse(env.rootDir.resolve("file.txt").exists())
     assertFalse(fm.exists(listed))
   }
@@ -139,18 +135,18 @@ class FileOperationsTest(private val backend: Backend) {
       return
     }
 
-    val created = fm.create(env.baseDir, segments("file.txt"))!!
-    val fromUri = fm.fromUri(Uri.parse(created.getFullPath()))!!
+    val created = fm.createOrError(env.baseDir, segments("file.txt")).getOrThrow()
+    val fromUri = fm.fromUriOrError(Uri.parse(created.getFullPath())).getOrThrow()
     assertTrue(fm.exists(fromUri))
 
-    assertTrue(fm.delete(fromUri))
+    fm.deleteOrError(fromUri).getOrThrow()
     assertFalse(fm.exists(fromUri))
   }
 
   @Test
   fun B4_listedFile_lengthIsFreshAfterWrite() {
     env.createOnDisk("file.txt", "1")
-    val listed = fm.listFiles(env.baseDir).single()
+    val listed = fm.listFilesOrError(env.baseDir).getOrThrow().single()
     assertEquals(1L, fm.getLength(listed))
 
     env.write(listed, "1234567890")
@@ -164,7 +160,7 @@ class FileOperationsTest(private val backend: Backend) {
       if (i % 3 == 0) env.mkdirsOnDisk("dir_$i") else env.createOnDisk("file_$i.txt")
     }
 
-    val listed = fm.listFiles(env.baseDir)
+    val listed = fm.listFilesOrError(env.baseDir).getOrThrow()
     assertEquals(100, listed.size)
 
     val isDir = listed.map { fm.isDirectory(it) }
@@ -179,17 +175,17 @@ class FileOperationsTest(private val backend: Backend) {
     env.createOnDisk("a/file2.txt")
     env.createOnDisk("file3.txt")
 
-    assertTrue(fm.deleteContent(env.baseDir))
+    fm.deleteContentOrError(env.baseDir).getOrThrow()
     assertTrue(env.rootDir.exists())
     assertEquals(0, env.rootDir.list()!!.size)
-    assertTrue(fm.listFiles(env.baseDir).isEmpty())
+    assertTrue(fm.listFilesOrError(env.baseDir).getOrThrow().isEmpty())
   }
 
   @Test
   fun deleteDirectory_isRecursive() {
     env.createOnDisk("a/b/file1.txt")
 
-    assertTrue(fm.delete(env.baseDir.clone(DirectorySegment("a"))))
+    fm.deleteOrError(env.baseDir.clone(DirectorySegment("a"))).getOrThrow()
     assertFalse(env.rootDir.resolve("a").exists())
   }
 
@@ -197,15 +193,15 @@ class FileOperationsTest(private val backend: Backend) {
   fun findFile_findsFilesAndDirs() {
     env.createOnDisk("dir/inner.txt")
 
-    val dir = fm.findFile(env.baseDir, "dir")
+    val dir = fm.findFileOrError(env.baseDir, "dir").getOrThrow()
     assertNotNull(dir)
     assertTrue(fm.isDirectory(dir!!))
 
-    val inner = fm.findFile(dir, "inner.txt")
+    val inner = fm.findFileOrError(dir, "inner.txt").getOrThrow()
     assertNotNull(inner)
     assertTrue(fm.isFile(inner!!))
 
-    assertNull(fm.findFile(env.baseDir, "missing.txt"))
+    assertNull(fm.findFileOrError(env.baseDir, "missing.txt").getOrThrow())
   }
 
   @Test
@@ -214,10 +210,10 @@ class FileOperationsTest(private val backend: Backend) {
     env.createOnDisk("Foo.txt", "upper")
     env.createOnDisk("foo.txt", "lower")
 
-    val found = fm.findFile(env.baseDir, "foo.txt")!!
+    val found = fm.findFileOrError(env.baseDir, "foo.txt").getOrThrow()!!
     assertEquals("lower", env.read(found))
 
-    val foundUpper = fm.findFile(env.baseDir, "Foo.txt")!!
+    val foundUpper = fm.findFileOrError(env.baseDir, "Foo.txt").getOrThrow()!!
     assertEquals("upper", env.read(foundUpper))
   }
 
@@ -228,13 +224,12 @@ class FileOperationsTest(private val backend: Backend) {
     )
 
     for (name in names) {
-      val file = env.fileManager.create(
+      val file = env.fileManager.createOrError(
         env.baseDir,
         listOf(DirectorySegment("dir #1"), FileSegment(name))
-      )
+      ).getOrThrow()
 
-      assertNotNull("create failed for '$name'", file)
-      env.write(file!!, name)
+      env.write(file, name)
 
       val unflattened = env.baseDir.clone(DirectorySegment("dir #1"), FileSegment(name))
       assertTrue("exists failed for '$name'", env.fileManager.exists(unflattened))
@@ -242,8 +237,8 @@ class FileOperationsTest(private val backend: Backend) {
     }
 
     val listedNames = env.fileManager
-      .listFiles(env.baseDir.clone(DirectorySegment("dir #1")))
-      .map { env.fileManager.getName(it) }
+      .listFilesOrError(env.baseDir.clone(DirectorySegment("dir #1"))).getOrThrow()
+      .map { env.fileManager.getNameOrError(it).getOrThrow() }
       .toSet()
 
     assertEquals(names.toSet(), listedNames)
@@ -258,7 +253,7 @@ class FileOperationsTest(private val backend: Backend) {
 
     for (name in withoutFatInvalidOnPathIds(listOf("hash#1.txt", "question?.txt", "percent%41.txt", "with space.txt"))) {
       val segments = listOf(DirectorySegment("dir #1"), FileSegment(name))
-      val created = fm.create(env.baseDir, segments)!! as ExternalFile
+      val created = fm.createOrError(env.baseDir, segments).getOrThrow() as ExternalFile
       val unflattened = env.baseDir.clone(segments) as ExternalFile
 
       // '#' and '?' must not turn into a fragment or a query
@@ -270,7 +265,7 @@ class FileOperationsTest(private val backend: Backend) {
         // For path ids the segment form is the provider's real document uri, so they're equal
         assertEquals(created.getUri(), unflattened.getUri())
         assertEquals(created, unflattened)
-        assertEquals(name, env.fileManager.getName(env.fileManager.fromUri(uri)!!))
+        assertEquals(name, env.fileManager.getNameOrError(env.fileManager.fromUriOrError(uri).getOrThrow()).getOrThrow())
       }
     }
   }
@@ -285,29 +280,6 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B14_findManyFilesInDir_ofNestedDirectory() {
-    if (!backend.isSaf) {
-      return
-    }
-
-    env.createOnDisk("top.txt")
-    env.createOnDisk("dir/a.txt")
-    env.createOnDisk("dir/B.txt")
-    env.createOnDisk("dir/c.txt")
-    env.mkdirsOnDisk("dir/sub")
-    val dir = env.fileManager.flattenSegments(env.baseDir.clone(segments("dir")))!! as ExternalFile
-
-    val found = SAFHelper.findManyFilesInDir(env.context, dir.getUri(), listOf("a.txt", "b.txt", "sub", "top.txt", "missing")) { _, info ->
-      info.displayName
-    }
-
-    // Directories first, names match case-insensitively, only children of dir
-    assertEquals("sub", found.first())
-    assertEquals(setOf("a.txt", "B.txt"), found.drop(1).toSet())
-    assertEquals(3, found.size)
-  }
-
-  @Test
   fun B20_listedFile_isAFile() {
     env.createOnDisk("dir/sub/x.txt")
     env.createOnDisk("dir/file.txt", "content")
@@ -315,31 +287,31 @@ class FileOperationsTest(private val backend: Backend) {
 
     val managers = mutableListOf<BaseFileManager>(fm)
     if (backend.isSaf) {
-      managers += fm.createSnapshot(env.baseDir, includeSubDirs = true)
+      managers += fm.createSnapshotOrError(env.baseDir, includeSubDirs = true).getOrThrow()
     }
 
     for (manager in managers) {
-      val listed = manager.listFiles(dir)
-      val file = listed.single { manager.getName(it) == "file.txt" }
-      val sub = listed.single { manager.getName(it) == "sub" }
+      val listed = manager.listFilesOrError(dir).getOrThrow()
+      val file = listed.single { manager.getNameOrError(it).getOrThrow() == "file.txt" }
+      val sub = listed.single { manager.getNameOrError(it).getOrThrow() == "sub" }
 
       // Nothing can be appended to a file, and like java.io.File a file has no children
       assertThrows(IllegalStateException::class.java) { file.clone(FileSegment("x.txt")) }
-      assertTrue(manager.listFiles(file).isEmpty())
-      assertNull(manager.findFile(file, "x.txt"))
+      assertTrue(manager.listFilesOrError(file).getOrThrow().isEmpty())
+      assertNull(manager.findFileOrError(file, "x.txt").getOrThrow())
       assertTrue(manager.isFile(file))
 
       // Listed directories still take segments
       assertTrue(manager.exists(sub.clone(FileSegment("x.txt"))))
     }
 
-    assertEquals("content", env.read(fm.listFiles(dir).single { fm.getName(it) == "file.txt" }))
+    assertEquals("content", env.read(fm.listFilesOrError(dir).getOrThrow().single { fm.getNameOrError(it).getOrThrow() == "file.txt" }))
 
     // Files from create() behave the same (listFiles/findFile used to throw for them)
-    val created = fm.create(env.baseDir, segments("dir/new.txt"))!!
+    val created = fm.createOrError(env.baseDir, segments("dir/new.txt")).getOrThrow()
     assertThrows(IllegalStateException::class.java) { created.clone(FileSegment("x.txt")) }
-    assertTrue(fm.listFiles(created).isEmpty())
-    assertNull(fm.findFile(created, "x.txt"))
+    assertTrue(fm.listFilesOrError(created).getOrThrow().isEmpty())
+    assertNull(fm.findFileOrError(created, "x.txt").getOrThrow())
   }
 
   @Test
@@ -351,7 +323,7 @@ class FileOperationsTest(private val backend: Backend) {
     env.createOnDisk("file.txt", "content")
     env.revokeWritePermission()
 
-    val listed = fm.listFiles(env.baseDir).single()
+    val listed = fm.listFilesOrError(env.baseDir).getOrThrow().single()
     assertTrue(fm.canRead(listed))
     assertFalse(fm.canWrite(listed))
   }
@@ -359,7 +331,7 @@ class FileOperationsTest(private val backend: Backend) {
   @Test
   fun B13_getLength_ofListedDirectory_doesNotThrow() {
     env.mkdirsOnDisk("dir")
-    val listed = fm.listFiles(env.baseDir).single()
+    val listed = fm.listFilesOrError(env.baseDir).getOrThrow().single()
 
     // Value is unspecified for directories (like java.io.File), it just must not crash
     fm.getLength(listed)
@@ -367,12 +339,12 @@ class FileOperationsTest(private val backend: Backend) {
 
   @Test
   fun B2_withFileDescriptor_writeTruncate_truncates() {
-    val file = fm.create(env.baseDir, segments("file.txt"))!!
+    val file = fm.createOrError(env.baseDir, segments("file.txt")).getOrThrow()
     env.write(file, "hello world")
 
-    fm.withFileDescriptor(file, FileDescriptorMode.WriteTruncate) { fd ->
+    fm.withFileDescriptorOrError(file, FileDescriptorMode.WriteTruncate) { fd ->
       FileOutputStream(fd).write("hi".toByteArray())
-    }
+    }.getOrThrow()
 
     assertEquals("hi", env.read(file))
   }
@@ -382,7 +354,7 @@ class FileOperationsTest(private val backend: Backend) {
     env.createOnDisk("dir/file.txt", "abc")
     val unflattened = env.baseDir.clone(segments("dir/file.txt"))
 
-    val pfd = fm.getParcelFileDescriptor(unflattened, FileDescriptorMode.Read)!!
+    val pfd = fm.getParcelFileDescriptorOrError(unflattened, FileDescriptorMode.Read).getOrThrow()
     val content = pfd.use { FileInputStream(it.fileDescriptor).readBytes().decodeToString() }
 
     assertEquals("abc", content)
@@ -390,9 +362,9 @@ class FileOperationsTest(private val backend: Backend) {
 
   @Test
   fun B8_withFileDescriptor_funcReturningNull_returnsNull() {
-    val file = fm.create(env.baseDir, segments("file.txt"))!!
+    val file = fm.createOrError(env.baseDir, segments("file.txt")).getOrThrow()
 
-    val result: String? = fm.withFileDescriptor(file, FileDescriptorMode.Read) { null }
+    val result: String? = fm.withFileDescriptorOrError(file, FileDescriptorMode.Read) { null }.getOrThrow()
     assertNull(result)
   }
 
@@ -404,15 +376,15 @@ class FileOperationsTest(private val backend: Backend) {
     env.mkdirsOnDisk("empty")
 
     val files = mutableListOf<String>()
-    fm.traverseDirectory(env.baseDir, true, TraverseMode.OnlyFiles) { files += fm.getName(it) }
+    fm.traverseDirectory(env.baseDir, true, TraverseMode.OnlyFiles) { files += fm.getNameOrError(it).getOrThrow() }
     assertEquals(setOf("file1.txt", "file2.txt", "file3.txt"), files.toSet())
 
     val dirs = mutableListOf<String>()
-    fm.traverseDirectory(env.baseDir, true, TraverseMode.OnlyDirs) { dirs += fm.getName(it) }
+    fm.traverseDirectory(env.baseDir, true, TraverseMode.OnlyDirs) { dirs += fm.getNameOrError(it).getOrThrow() }
     assertEquals(setOf("a", "b", "c", "empty"), dirs.toSet())
 
     val topLevel = mutableListOf<String>()
-    fm.traverseDirectory(env.baseDir, false, TraverseMode.Both) { topLevel += fm.getName(it) }
+    fm.traverseDirectory(env.baseDir, false, TraverseMode.Both) { topLevel += fm.getNameOrError(it).getOrThrow() }
     assertEquals(setOf("a", "file3.txt", "empty"), topLevel.toSet())
   }
 

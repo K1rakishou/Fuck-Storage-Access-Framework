@@ -30,37 +30,33 @@ class CreateFilesTest(
     fileManager: FileManager,
     baseDir: AbstractFile
   ) {
-    val dir1 = fileManager.createDir(baseDir, "test")
-    if (dir1 == null || !fileManager.exists(dir1) || !fileManager.isDirectory(dir1)) {
+    val dir1 = fileManager.createDirOrError(baseDir, "test").getOrThrow()
+    if (!fileManager.exists(dir1) || !fileManager.isDirectory(dir1)) {
       throw TestException("Couldn't create directory")
     }
 
-    if (fileManager.create(dir1) == null) {
-      throw TestException("Couldn't create already existing directory")
-    }
+    fileManager.createOrError(dir1).getOrThrow()
 
-    val dir2 = fileManager.createDir(baseDir, "test")
-    if (dir2 == null || !fileManager.exists(dir2) || !fileManager.isDirectory(dir2)) {
+    val dir2 = fileManager.createDirOrError(baseDir, "test").getOrThrow()
+    if (!fileManager.exists(dir2) || !fileManager.isDirectory(dir2)) {
       throw TestException("Couldn't create directory")
     }
 
-    if (fileManager.create(dir2) == null) {
-      throw TestException("Couldn't create already existing directory")
-    }
+    fileManager.createOrError(dir2).getOrThrow()
 
-    val totalFiles = fileManager.listFiles(baseDir).size
+    val totalFiles = fileManager.listFilesOrError(baseDir).getOrThrow().size
     if (totalFiles != 1) {
       throw TestException("New file was created when it shouldn't have been, totalFiles = $totalFiles")
     }
   }
 
   private fun testCreateBunchOfFilesEachAtATime(fileManager: FileManager, baseDir: AbstractFile) {
-    val dir = fileManager.createDir(
+    val dir = fileManager.createDirOrError(
       baseDir,
       "test"
-    )
+    ).getOrThrow()
 
-    if (dir == null || !fileManager.exists(dir) || !fileManager.isDirectory(dir)) {
+    if (!fileManager.exists(dir) || !fileManager.isDirectory(dir)) {
       throw TestException("Couldn't create directory")
     }
 
@@ -69,27 +65,27 @@ class CreateFilesTest(
     for (i in 0 until files) {
       val fileName = "${i}.txt"
 
-      val createdFile = fileManager.create(
+      val createdFile = fileManager.createOrError(
         dir,
         DirectorySegment(i.toString()),
         FileSegment(fileName)
-      )
+      ).getOrThrow()
 
-      if (createdFile == null || !fileManager.exists(createdFile) || !fileManager.isFile(createdFile)) {
+      if (!fileManager.exists(createdFile) || !fileManager.isFile(createdFile)) {
         throw TestException("Couldn't create file name")
       }
 
-      if (fileManager.getName(createdFile) != fileName) {
-        throw TestException("Bad name ${fileManager.getName(createdFile)}")
+      if (fileManager.getNameOrError(createdFile).getOrThrow() != fileName) {
+        throw TestException("Bad name ${fileManager.getNameOrError(createdFile).getOrThrow()}")
       }
 
-      fileManager.getOutputStream(createdFile)?.use { os ->
+      fileManager.getOutputStreamOrError(createdFile).getOrThrow().use { os ->
         DataOutputStream(os).use { dos ->
           dos.writeUTF(fileName)
         }
-      } ?: throw TestException("Couldn't get output stream, file = ${createdFile.getFullPath()}")
+      }
 
-      fileManager.getInputStream(createdFile)?.use { `is` ->
+      fileManager.getInputStreamOrError(createdFile).getOrThrow().use { `is` ->
         DataInputStream(`is`).use { dis ->
           val readString = dis.readUTF()
 
@@ -97,7 +93,7 @@ class CreateFilesTest(
             throw TestException("Wrong value read, expected = ${fileName}, actual = ${readString}")
           }
         }
-      } ?: throw TestException("Couldn't get input stream, file = ${createdFile.getFullPath()}")
+      }
     }
   }
 

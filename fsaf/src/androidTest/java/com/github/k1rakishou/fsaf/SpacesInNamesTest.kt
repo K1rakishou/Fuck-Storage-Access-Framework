@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.net.Uri
@@ -30,50 +28,49 @@ class SpacesInNamesTest(private val backend: Backend) {
 
   @Test
   fun createWriteRead() {
-    val created = fm.create(env.baseDir, listOf(dirSegment, fileSegment))
-    assertNotNull(created)
-    env.write(created!!, "content")
+    val created = fm.createOrError(env.baseDir, listOf(dirSegment, fileSegment)).getOrThrow()
+    env.write(created, "content")
 
     // On disk with the exact names, no replacement
     assertEquals("content", env.rootDir.resolve("${dirSegment.name}/${fileSegment.name}").readText())
 
-    for (file in listOf(created, unflattened(), fm.flattenSegments(unflattened())!!)) {
+    for (file in listOf(created, unflattened(), fm.flattenSegmentsOrError(unflattened()).getOrThrow()!!)) {
       assertTrue(fm.exists(file))
       assertTrue(fm.isFile(file))
       assertEquals(7L, fm.getLength(file))
-      assertEquals(fileSegment.name, fm.getName(file))
+      assertEquals(fileSegment.name, fm.getNameOrError(file).getOrThrow())
       assertEquals("content", env.read(file))
     }
 
     val dir = env.baseDir.clone(dirSegment)
     assertTrue(fm.isDirectory(dir))
-    assertEquals(dirSegment.name, fm.getName(dir))
+    assertEquals(dirSegment.name, fm.getNameOrError(dir).getOrThrow())
   }
 
   @Test
   fun findAndList() {
     env.createOnDisk("${dirSegment.name}/${fileSegment.name}", "content")
 
-    val dir = fm.findFile(env.baseDir, dirSegment.name)
+    val dir = fm.findFileOrError(env.baseDir, dirSegment.name).getOrThrow()
     assertNotNull(dir)
 
-    val file = fm.findFile(dir!!, fileSegment.name)
+    val file = fm.findFileOrError(dir!!, fileSegment.name).getOrThrow()
     assertNotNull(file)
     assertEquals("content", env.read(file!!))
 
-    assertEquals(listOf(dirSegment.name), fm.listFiles(env.baseDir).map { fm.getName(it) })
-    assertEquals(listOf(fileSegment.name), fm.listFiles(dir).map { fm.getName(it) })
+    assertEquals(listOf(dirSegment.name), fm.listFilesOrError(env.baseDir).getOrThrow().map { fm.getNameOrError(it).getOrThrow() })
+    assertEquals(listOf(fileSegment.name), fm.listFilesOrError(dir).getOrThrow().map { fm.getNameOrError(it).getOrThrow() })
   }
 
   @Test
   fun delete() {
     env.createOnDisk("${dirSegment.name}/${fileSegment.name}", "content")
 
-    assertTrue(fm.delete(unflattened()))
+    fm.deleteOrError(unflattened()).getOrThrow()
     assertFalse(fm.exists(unflattened()))
     assertFalse(env.rootDir.resolve("${dirSegment.name}/${fileSegment.name}").exists())
 
-    assertTrue(fm.delete(env.baseDir.clone(dirSegment)))
+    fm.deleteOrError(env.baseDir.clone(dirSegment)).getOrThrow()
     assertFalse(env.rootDir.resolve(dirSegment.name).exists())
   }
 
@@ -81,13 +78,12 @@ class SpacesInNamesTest(private val backend: Backend) {
   fun snapshot() {
     env.createOnDisk("${dirSegment.name}/${fileSegment.name}", "content")
 
-    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+    val snapshot = fm.createSnapshotOrError(env.baseDir, includeSubDirs = true).getOrThrow()
     assertTrue(snapshot.exists(unflattened()))
     assertEquals(7L, snapshot.getLength(unflattened()))
-    assertEquals(fileSegment.name, snapshot.getName(unflattened()))
+    assertEquals(fileSegment.name, snapshot.getNameOrError(unflattened()).getOrThrow())
 
-    val created = snapshot.create(env.baseDir, listOf(dirSegment, FileSegment("another one.txt")))
-    assertNotNull(created)
+    val created = snapshot.createOrError(env.baseDir, listOf(dirSegment, FileSegment("another one.txt"))).getOrThrow()
     assertTrue(snapshot.exists(env.baseDir.clone(dirSegment, FileSegment("another one.txt"))))
   }
 
@@ -98,9 +94,9 @@ class SpacesInNamesTest(private val backend: Backend) {
 
     for (destBackend in Backend.entries) {
       val destEnv = if (destBackend == backend) env else TestEnvironment(destBackend)
-      val dest = destEnv.fileManager.create(destEnv.baseDir, listOf(DirectorySegment("dest from $backend")))!!
+      val dest = destEnv.fileManager.createOrError(destEnv.baseDir, listOf(DirectorySegment("dest from $backend"))).getOrThrow()
 
-      assertTrue("$backend -> $destBackend", fm.copyDirectoryWithContent(source, dest, recursively = true))
+      fm.copyDirectoryWithContentOrError(source, dest, recursively = true).getOrThrow()
       assertEquals(
         "$backend -> $destBackend",
         "content",
@@ -115,13 +111,12 @@ class SpacesInNamesTest(private val backend: Backend) {
       return
     }
 
-    val created = fm.create(env.baseDir, listOf(dirSegment, fileSegment))!!
+    val created = fm.createOrError(env.baseDir, listOf(dirSegment, fileSegment)).getOrThrow()
     env.write(created, "content")
 
     // A resolved file's full path is the provider's real (properly encoded) document uri
-    val fromResolved = fm.fromUri(Uri.parse(created.getFullPath()))
-    assertNotNull("fromUri(created) path = ${created.getFullPath()}", fromResolved)
-    assertEquals("content", env.read(fromResolved!!))
+    val fromResolved = fm.fromUriOrError(Uri.parse(created.getFullPath())).getOrThrow()
+    assertEquals("content", env.read(fromResolved))
   }
 
   @Test
@@ -135,9 +130,8 @@ class SpacesInNamesTest(private val backend: Backend) {
 
     // An unflattened file's full path is built by appending raw names to the root uri (B9)
     val path = unflattened().getFullPath()
-    val fromUnflattened = fm.fromUri(Uri.parse(path))
-    assertNotNull("fromUri(unflattened) path = $path", fromUnflattened)
-    assertEquals("content", env.read(fromUnflattened!!))
+    val fromUnflattened = fm.fromUriOrError(Uri.parse(path)).getOrThrow()
+    assertEquals("content", env.read(fromUnflattened))
   }
 
   companion object {

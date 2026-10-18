@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.provider.DocumentsContract
@@ -52,9 +50,10 @@ class InvalidFileNamesTest(private val backend: Backend) {
         assertFalse(env.rootDir.resolve("dir").exists())
 
         // The deprecated nullable API throws it (instead of returning null)
+        @Suppress("DEPRECATION")
         assertThrows(FsafException.InvalidFileName::class.java) { fm.create(env.baseDir, segments) }
       } else {
-        assertNotNull("create failed for '$name'", fm.createOrError(env.baseDir, segments).getOrNull())
+        fm.createOrError(env.baseDir, segments).getOrThrow()
         assertTrue("'$name' not on disk", env.rootDir.resolve("dir/$name").isFile)
       }
     }
@@ -66,7 +65,7 @@ class InvalidFileNamesTest(private val backend: Backend) {
       assertTrue(fm.createOrError(env.baseDir, segments("a:b/file.txt")).exceptionOrNull() is FsafException.InvalidFileName)
       assertTrue(env.rootDir.list()!!.isEmpty())
     } else {
-      assertNotNull(fm.create(env.baseDir, segments("a:b/file.txt")))
+      fm.createOrError(env.baseDir, segments("a:b/file.txt")).getOrThrow()
       assertTrue(env.rootDir.resolve("a:b/file.txt").isFile)
     }
   }
@@ -77,13 +76,13 @@ class InvalidFileNamesTest(private val backend: Backend) {
       return
     }
 
-    val snapshot = fm.createSnapshot(env.baseDir, includeSubDirs = true)
+    val snapshot = fm.createSnapshotOrError(env.baseDir, includeSubDirs = true).getOrThrow()
 
     if (rejects) {
       assertTrue(snapshot.createOrError(env.baseDir, segments("dir/a:b.txt")).exceptionOrNull() is FsafException.InvalidFileName)
       assertFalse(env.rootDir.resolve("dir").exists())
     } else {
-      assertNotNull(snapshot.create(env.baseDir, segments("dir/a:b.txt")))
+      snapshot.createOrError(env.baseDir, segments("dir/a:b.txt")).getOrThrow()
       assertTrue(snapshot.exists(env.baseDir.clone(segments("dir/a:b.txt"))))
     }
   }

@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.content.Context
@@ -15,7 +13,6 @@ import com.github.k1rakishou.fsaf.provider.FileBackedDocumentsProvider
 import com.github.k1rakishou.fsaf.provider.OpaqueIdDocumentsProvider
 import com.github.k1rakishou.fsaf.provider.ProviderControl
 import com.github.k1rakishou.fsaf.provider.PathIdDocumentsProvider
-import com.github.k1rakishou.fsaf.util.SAFHelper
 import java.io.File
 
 /**
@@ -94,9 +91,7 @@ class TestEnvironment(val backend: Backend) {
           Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
       )
 
-      baseDir = checkNotNull(fileManager.fromUri(treeUri())) {
-        "fromUri() returned null for ${treeUri()}"
-      }
+      baseDir = fileManager.fromUriOrError(treeUri()).getOrThrow()
     } else {
       rootDir = File(context.filesDir, "raw_backend")
       rootDir.deleteRecursively()
@@ -153,18 +148,14 @@ class TestEnvironment(val backend: Backend) {
 
   /** Writes [content] into [file] via FSAF. */
   fun write(file: AbstractFile, content: String) {
-    val outputStream = checkNotNull(fileManager.getOutputStream(file)) {
-      "getOutputStream returned null for ${file.getFullPath()}"
-    }
+    val outputStream = fileManager.getOutputStreamOrError(file).getOrThrow()
 
     outputStream.use { it.write(content.toByteArray()) }
   }
 
   /** Reads [file] via FSAF. */
   fun read(file: AbstractFile): String {
-    val inputStream = checkNotNull(fileManager.getInputStream(file)) {
-      "getInputStream returned null for ${file.getFullPath()}"
-    }
+    val inputStream = fileManager.getInputStreamOrError(file).getOrThrow()
 
     return inputStream.use { it.readBytes().decodeToString() }
   }
@@ -182,11 +173,11 @@ class TestEnvironment(val backend: Backend) {
 
     /** The real defaults plus the test provider that uses path-based ids */
     val PATH_BASED_AUTHORITIES =
-      SAFHelper.PATH_BASED_DOCUMENT_ID_AUTHORITIES + PathIdDocumentsProvider.AUTHORITY
+      FileManager.DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES + PathIdDocumentsProvider.AUTHORITY
 
     /** The real defaults plus the test provider that replaces FAT-invalid characters like them */
     val FAT_FILE_NAME_AUTHORITIES =
-      SAFHelper.FAT_FILE_NAME_AUTHORITIES + PathIdDocumentsProvider.AUTHORITY
+      FileManager.DEFAULT_FAT_FILE_NAME_AUTHORITIES + PathIdDocumentsProvider.AUTHORITY
 
     /** "a/b/c.txt" -> [Dir(a), Dir(b), File(c.txt)]. The last segment is a file iff it has a dot. */
     fun segments(path: String): List<Segment> {

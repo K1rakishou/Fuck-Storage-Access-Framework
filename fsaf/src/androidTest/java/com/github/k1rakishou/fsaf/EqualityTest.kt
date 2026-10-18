@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.provider.DocumentsContract
@@ -24,13 +22,13 @@ class EqualityTest(private val backend: Backend) {
 
   @Test
   fun sameDocument_throughDifferentTrees_isEqual() {
-    val sub = fm.create(env.baseDir, segments("sub"))!! as ExternalFile
-    fm.create(sub, segments("file.txt"))!!
+    val sub = fm.createOrError(env.baseDir, segments("sub")).getOrThrow() as ExternalFile
+    fm.createOrError(sub, segments("file.txt")).getOrThrow()
 
     // The same directory through the parent's tree and through its own tree
     val subDocId = DocumentsContract.getDocumentId(sub.getUri())
-    val throughParentTree = fm.fromUri(sub.getUri())!!
-    val throughOwnTree = fm.fromUri(DocumentsContract.buildTreeDocumentUri(backend.authority, subDocId))!!
+    val throughParentTree = fm.fromUriOrError(sub.getUri()).getOrThrow()
+    val throughOwnTree = fm.fromUriOrError(DocumentsContract.buildTreeDocumentUri(backend.authority, subDocId)).getOrThrow()
     assertNotEquals(throughParentTree.getFullPath(), throughOwnTree.getFullPath())
 
     assertEquals(throughParentTree, throughOwnTree)
@@ -39,15 +37,15 @@ class EqualityTest(private val backend: Backend) {
     assertTrue(fm.areTheSame(throughParentTree, throughOwnTree))
 
     // And files listed through them
-    val listedA = fm.listFiles(throughParentTree).single()
-    val listedB = fm.listFiles(throughOwnTree).single()
+    val listedA = fm.listFilesOrError(throughParentTree).getOrThrow().single()
+    val listedB = fm.listFilesOrError(throughOwnTree).getOrThrow().single()
     assertEquals(listedA, listedB)
     assertTrue(fm.areTheSame(listedA, listedB))
   }
 
   @Test
   fun unflattenedFile_vsCreatedFile() {
-    val created = fm.create(env.baseDir, segments("a/b/file.txt"))!!
+    val created = fm.createOrError(env.baseDir, segments("a/b/file.txt")).getOrThrow()
     val unflattened = env.baseDir.clone(segments("a/b/file.txt"))
 
     if (backend == Backend.SafPathIds) {
@@ -66,8 +64,8 @@ class EqualityTest(private val backend: Backend) {
 
   @Test
   fun differentFiles_areNotTheSame() {
-    val a = fm.create(env.baseDir, segments("dir/a.txt"))!!
-    val b = fm.create(env.baseDir, segments("dir/b.txt"))!!
+    val a = fm.createOrError(env.baseDir, segments("dir/a.txt")).getOrThrow()
+    val b = fm.createOrError(env.baseDir, segments("dir/b.txt")).getOrThrow()
 
     assertNotEquals(a, b)
     assertFalse(fm.areTheSame(a, b))

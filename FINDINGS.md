@@ -143,8 +143,14 @@ always-fresh.
   ExternalStorageProvider).
 - `SnapshotFileManager`'s constructor takes the snapshot root and `includeSubDirs` instead of a
   prebuilt `FastFileSearchTree`. `FileManager.createSnapshot()` is unchanged.
-- `SAFHelper`: new `queryDocument()`. The `isTreeUri` parameter of `findFile`,
-  `findCachingFile`, `findSnapshotFile` and `listFilesFast` is ignored.
+- `SAFHelper`, `FSAFUtils`, `FastFileSearchTree` and `FastFileSearchTreeNode` are internal now
+  (they were implementation details). `SAFHelper`'s unused helpers (`findDeepFile`,
+  `queryDocument`, `findFile`, `findCachingFile`, `findSnapshotFile`, `findManyFilesInDir`,
+  `PreloadedInfo`) are gone. The default authority sets moved to
+  `FileManager.DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES` and
+  `FileManager.DEFAULT_FAT_FILE_NAME_AUTHORITIES` (extend them with `+ "my.authority"`).
+- `SnapshotFileManager`'s constructor is internal: snapshots are made with
+  `FileManager.createSnapshotOrError()` (the deprecated `createSnapshot()` throws the failure).
 - `FileManager` no longer serializes calls (no global lock). Calls from different threads run in
   parallel. Apps that relied on that for their own multi-step sequences (check, then act) need
   their own synchronization.
@@ -235,6 +241,7 @@ After B29: **212/212 passing**, 3 runs in a row (+ `PathComparisonTest`, which h
 After T6 and B20: **215/215 passing**, 3 runs in a row.
 After B21: **222/222 passing**, 3 runs in a row (+ `EqualityTest`).
 After A1 (`Result` API): **246/246 passing**, 3 runs in a row (+ `ResultApiTest`; the existing tests run through the deprecated wrappers).
+After migrating the tests to the `Result` API, `createSnapshotOrError()` and making `SAFHelper` internal: **252/252 passing**, 3 runs in a row (+ `DeprecatedApiTest` for the wrappers, − the `findManyFilesInDir` test). The demo app (`fsaf_test_app`) was migrated too and its full manual suite passes on the emulator against the real ExternalStorageProvider (2026-10-19).
 Every remaining failure is one of the open findings below.
 
 | Finding | Failing test(s) | Backends |

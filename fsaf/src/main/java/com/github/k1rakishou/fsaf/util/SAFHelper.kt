@@ -8,13 +8,14 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.github.k1rakishou.fsaf.FsafException
-import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
 import com.github.k1rakishou.fsaf.file.Segment
 import com.github.k1rakishou.fsaf.manager.base_directory.BaseDirectory
-import com.github.k1rakishou.fsaf.manager.base_directory.DirectoryManager
 
-object SAFHelper {
+/**
+ * Low level DocumentsProvider queries. Internal: the public API is [FileManager].
+ * */
+internal object SAFHelper {
   private const val TAG = "SAFHelper"
   private const val PATH_TREE = "tree"
   private const val PATH_DOCUMENT = "document"
@@ -26,27 +27,6 @@ object SAFHelper {
     DocumentsContract.Document.COLUMN_LAST_MODIFIED,
     DocumentsContract.Document.COLUMN_FLAGS,
     DocumentsContract.Document.COLUMN_SIZE
-  )
-
-  /**
-   * Authorities of DocumentsProviders whose document ids are built from file paths, e.g.
-   * ExternalStorageProvider: "primary:Download/dir/file.txt". For those we can build a child's
-   * document id ourselves and query it directly (one IPC call) instead of listing every directory
-   * along the path. See [FileManager]'s pathBasedDocumentIdAuthorities parameter.
-   * */
-  @JvmField
-  val PATH_BASED_DOCUMENT_ID_AUTHORITIES: Set<String> = setOf(
-    "com.android.externalstorage.documents"
-  )
-
-  /**
-   * Authorities of DocumentsProviders that replace characters invalid on FAT with '_' when creating
-   * a document, e.g. ExternalStorageProvider: "a:b.txt" becomes "a_b.txt". `create()` rejects such
-   * names for these providers, see [FileManager]'s fatFileNameAuthorities parameter.
-   * */
-  @JvmField
-  val FAT_FILE_NAME_AUTHORITIES: Set<String> = setOf(
-    "com.android.externalstorage.documents"
   )
 
   /**
@@ -62,34 +42,12 @@ object SAFHelper {
   private const val INVALID_FAT_CHARS = "\"*/:<>?\\|"
 
   /**
-   * Finds a file that has multiple layers of sub directories
+   * Finds a file that has multiple layers of sub directories, succeeds with null if it doesn't
+   * exist. For providers from [pathBasedDocumentIdAuthorities] this is a single query no matter how
+   * deep the file is or how many files the directories contain. For other providers every directory
+   * on the path has to be listed.
    * */
-  fun findDeepFile(
-    appContext: Context,
-    parentUri: Uri,
-    segments: List<Segment>,
-    @Suppress("UNUSED_PARAMETER") directoryManager: DirectoryManager
-  ): SnapshotDocumentFile? {
-    return findDeepFile(appContext, parentUri, segments, PATH_BASED_DOCUMENT_ID_AUTHORITIES)
-  }
-
-  /**
-   * Finds a file that has multiple layers of sub directories. For providers from
-   * [pathBasedDocumentIdAuthorities] this is a single query no matter how deep the file is or how
-   * many files the directories contain. For other providers every directory on the path has to be
-   * listed.
-   * */
-  fun findDeepFile(
-    appContext: Context,
-    parentUri: Uri,
-    segments: List<Segment>,
-    pathBasedDocumentIdAuthorities: Set<String>
-  ): SnapshotDocumentFile? {
-    return findDeepFileOrError(appContext, parentUri, segments, pathBasedDocumentIdAuthorities).getOrNull()
-  }
-
-  /** Like [findDeepFile], succeeds with null if the file doesn't exist */
-  internal fun findDeepFileOrError(
+  fun findDeepFileOrError(
     appContext: Context,
     parentUri: Uri,
     segments: List<Segment>,
@@ -112,7 +70,7 @@ object SAFHelper {
     for (segment in segments) {
       val uri = file?.uri() ?: parentUri
 
-      file = findSnapshotFileOrError(appContext, uri, segment.name)
+      file = findChildOrError(appContext, uri, segment.name)
         .getOrElse { error -> return Result.failure(error) }
         ?: return Result.success(null)
     }
@@ -121,22 +79,12 @@ object SAFHelper {
   }
 
   /**
-   * Loads a document with all of its info (name, mime type, size, etc.) in a single query. Returns
-   * null if the document does not exist or cannot be accessed. [uri] may be a tree uri (the
-   * document the tree points at is loaded), a document uri inside a tree or a single document uri.
+   * Loads a document with all of its info (name, mime type, size, etc.) in a single query. [uri]
+   * may be a tree uri (the document the tree points at is loaded), a document uri inside a tree or
+   * a single document uri. Succeeds with null if it doesn't exist, fails for anything else (e.g. no
+   * permission).
    * */
-  fun queryDocument(appContext: Context, uri: Uri): SnapshotDocumentFile? {
-    return queryDocumentOrError(appContext, uri).getOrElse { error ->
-      Log.d(TAG, "queryDocument() query failed, uri = $uri, error = ${error.message}")
-      null
-    }
-  }
-
-  /**
-   * Like [queryDocument], but tells "doesn't exist" (success with null) apart from failures (e.g.
-   * no permission).
-   * */
-  internal fun queryDocumentOrError(appContext: Context, uri: Uri): Result<SnapshotDocumentFile?> {
+  fun queryDocumentOrError(appContext: Context, uri: Uri): Result<SnapshotDocumentFile?> {
     val documentUri = toDocumentUri(uri)
 
     val cursor = try {
@@ -160,79 +108,15 @@ object SAFHelper {
   }
 
   /**
-   * [isTreeUri] is not used anymore, it's kept for compatibility (whether the parent is the root of
-   * the tree is now detected from the uri itself).
-   * */
-  fun findCachingFile(
-    appContext: Context,
-    parentUri: Uri,
-    name: String,
-    isTreeUri: Boolean
-  ): CachingDocumentFile? {
-    return findSnapshotFile(appContext, parentUri, name, isTreeUri)
-  }
-
-  /**
-   * [isTreeUri] is not used anymore, it's kept for compatibility (whether the parent is the root of
-   * the tree is now detected from the uri itself).
-   * */
-  fun findSnapshotFile(
-    appContext: Context,
-    parentUri: Uri,
-    name: String,
-    @Suppress("UNUSED_PARAMETER") isTreeUri: Boolean
-  ): SnapshotDocumentFile? {
-    return findSnapshotFileOrError(appContext, parentUri, name).getOrNull()
-  }
-
-  private fun findSnapshotFileOrError(
-    appContext: Context,
-    parentUri: Uri,
-    name: String
-  ): Result<SnapshotDocumentFile?> {
-    return findFileOrError(appContext, parentUri, name) { documentFile, preloadedInfo ->
-      return@findFileOrError SnapshotDocumentFile(
-        appContext,
-        documentFile,
-        preloadedInfo.displayName,
-        preloadedInfo.mimeType,
-        preloadedInfo.flags,
-        preloadedInfo.lastModified,
-        preloadedInfo.size
-      )
-    }
-  }
-
-  /**
-   * Finds a file by listing the [parentUri] directory and preloads all of it's info (like name
-   * size mime type etc.) because every one of those operations require and IPC call which slow as
-   * fuck. So it's way faster to just preload all that shit at once.
-   *
-   * There is no way to ask a DocumentsProvider for a single child by name (child queries ignore
-   * the selection), so this has to go through the whole directory listing.
+   * Finds the child [name] of [parentUri] by listing the directory and loads all of its info at once.
+   * There is no way to ask a DocumentsProvider for a single child by name (child queries ignore the
+   * selection), so this has to go through the whole directory listing.
    *
    * An exact name match is preferred. If there is none, a case-insensitive match is returned
-   * (some storages are case-insensitive).
-   *
-   * [isTreeUri] is not used anymore, it's kept for compatibility.
+   * (some storages are case-insensitive). Succeeds with null if there is no such child (or no such
+   * parent).
    * */
-  fun <T> findFile(
-    appContext: Context,
-    parentUri: Uri,
-    name: String,
-    @Suppress("UNUSED_PARAMETER") isTreeUri: Boolean,
-    mapper: (DocumentFile, PreloadedInfo) -> T
-  ): T? {
-    return findFileOrError(appContext, parentUri, name, mapper).getOrNull()
-  }
-
-  /** Like [findFile], succeeds with null if there is no such child (or no such parent) */
-  private fun <T> findFileOrError(
-    appContext: Context,
-    parentUri: Uri,
-    name: String,
-    mapper: (DocumentFile, PreloadedInfo) -> T
-  ): Result<T?> {
+  private fun findChildOrError(appContext: Context, parentUri: Uri, name: String): Result<SnapshotDocumentFile?> {
     val cursor = queryChildren(appContext, parentUri)
       .getOrElse { error ->
         // A missing parent just means the child doesn't exist either
@@ -240,7 +124,7 @@ object SAFHelper {
       }
 
     return Result.success(cursor.use {
-      var caseInsensitiveMatch: T? = null
+      var caseInsensitiveMatch: SnapshotDocumentFile? = null
 
       while (cursor.moveToNext()) {
         val displayName = cursor.getString(2)
@@ -251,36 +135,15 @@ object SAFHelper {
           continue
         }
 
-        val documentId = cursor.getString(0)
-        val mimeType = cursor.getString(1)
-        val lastModified = cursor.getLong(3)
-        val flags = cursor.getInt(4)
-        val size = cursor.getLong(5)
-
-        val fileUri = childDocumentUri(parentUri, documentId)
-
-        val documentFile = DocumentFile.fromSingleUri(
-          appContext,
-          fileUri
-        ) ?: continue
-
-        val mapped = mapper(
-          documentFile,
-          PreloadedInfo(
-            documentId,
-            mimeType,
-            displayName,
-            lastModified,
-            flags,
-            size
-          )
-        )
+        val documentUri = childDocumentUri(parentUri, cursor.getString(0))
+        val documentFile = snapshotFromCursor(appContext, documentUri, cursor)
+          ?: continue
 
         if (isExactMatch) {
-          return@use mapped
+          return@use documentFile
         }
 
-        caseInsensitiveMatch = mapped
+        caseInsensitiveMatch = documentFile
       }
 
       return@use caseInsensitiveMatch
@@ -288,80 +151,7 @@ object SAFHelper {
   }
 
   /**
-   * Finds the children of [dirUri] named like any of [nameList] (case-insensitively) with a single
-   * listing. Directories come first.
-   * */
-  fun <T> findManyFilesInDir(
-    appContext: Context,
-    dirUri: Uri,
-    nameList: List<String>,
-    mapper: (DocumentFile, PreloadedInfo) -> T
-  ): List<T> {
-    if (nameList.isEmpty()) {
-      return emptyList()
-    }
-
-    val lowerCaseNameSet = nameList
-      .map { name -> name.lowercase() }
-      .toSet()
-
-    val directories = mutableListOf<T>()
-    val files = mutableListOf<T>()
-
-    // No selection: providers ignore it for child queries anyway
-    appContext.contentResolver.query(childrenUri(dirUri), columns, null, null, null)?.use { cursor ->
-      while (cursor.moveToNext()) {
-        val displayName = cursor.getString(2)
-          ?: continue
-
-        if (displayName.lowercase() !in lowerCaseNameSet) {
-          continue
-        }
-
-        val documentId = cursor.getString(0)
-        val mimeType = cursor.getString(1)
-
-        val documentFile = DocumentFile.fromSingleUri(appContext, childDocumentUri(dirUri, documentId))
-          ?: continue
-
-        val mapped = mapper(
-          documentFile,
-          PreloadedInfo(
-            documentId,
-            mimeType,
-            displayName,
-            cursor.getLong(3),
-            cursor.getInt(4),
-            cursor.getLong(5)
-          )
-        )
-
-        if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
-          directories += mapped
-        } else {
-          files += mapped
-        }
-      }
-    }
-
-    return directories + files
-  }
-
-  /**
-   * Same as above but preloads the whole directory. Directories come first.
-   *
-   * [isTreeUri] is not used anymore, it's kept for compatibility.
-   * */
-  fun listFilesFast(
-    appContext: Context,
-    parentUri: Uri,
-    @Suppress("UNUSED_PARAMETER") isTreeUri: Boolean
-  ): List<SnapshotDocumentFile> {
-    return listFilesOrError(appContext, parentUri).getOrDefault(emptyList())
-  }
-
-  /**
-   * Like [listFilesFast], fails with [FsafException.NotFound] if [parentUri] doesn't exist (a
+   * All children of [parentUri] with their info, directories first. Fails with [FsafException.NotFound] if [parentUri] doesn't exist (a
    * provider answers the children query of a missing directory with no cursor at all).
    * */
   internal fun listFilesOrError(appContext: Context, parentUri: Uri): Result<List<SnapshotDocumentFile>> {
@@ -383,7 +173,7 @@ object SAFHelper {
 
         val snapshotDocumentFile = snapshotFromCursor(appContext, documentUri, cursor)
         if (snapshotDocumentFile == null) {
-          Log.e(TAG, "listFilesFast() documentFile == null, documentUri = $documentUri")
+          Log.e(TAG, "listFilesOrError() documentFile == null, documentUri = $documentUri")
           continue
         }
 
@@ -541,14 +331,4 @@ object SAFHelper {
     val paths = uri.pathSegments
     return paths.size >= 2 && PATH_TREE == paths[0]
   }
-
-  class PreloadedInfo(
-    val documentId: String,
-    val mimeType: String,
-    val displayName: String,
-    val lastModified: Long,
-    val flags: Int,
-    val size: Long
-  )
-
 }

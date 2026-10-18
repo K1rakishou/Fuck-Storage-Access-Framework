@@ -295,7 +295,7 @@ whole directory (with files/sub-directories and all the file metadata like file 
 at one go (in a huge batch) into a InMemory-Tree structure and do all the necessary operations with that tree.
 This is what snapshots are for.
 
-To create a directory snapshot use `FileManager.createSnapshot()` method. If you want to include 
+To create a directory snapshot use `FileManager.createSnapshotOrError()` method. If you want to include 
 sub-directories into the snapshot as well use `includeSubDirs` parameter. After creating a snapshot
 you can do anything you want with it. ~~but after you are done with it DO NOT FORGET TO RELEASE IT by using
 `FileManager.releaseSnapshot()`. You need provide the same `AbstractFile` as the parameter which MUST BE a directory.

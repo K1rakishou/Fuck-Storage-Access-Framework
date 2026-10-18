@@ -13,7 +13,6 @@ import com.github.k1rakishou.fsaf.FileChooser
 import com.github.k1rakishou.fsaf.FileManager
 import com.github.k1rakishou.fsaf.callback.FSAFActivityCallbacks
 import com.github.k1rakishou.fsaf.callback.directory.PermanentDirectoryChooserCallback
-import com.github.k1rakishou.fsaf.util.SAFHelper
 import com.github.k1rakishou.fsaf_test_app.tests.TestSuite
 import java.io.File
 
@@ -92,16 +91,13 @@ class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
 
   private fun runTests() {
     try {
-      val baseSAFDir = fileManager.newBaseDirectoryFile<TestBaseDirectory>()
-      if (baseSAFDir == null) {
-        throw NullPointerException("baseSAFDir is null!")
-      }
+      val baseSAFDir = fileManager.newBaseDirectoryFileOrError<TestBaseDirectory>().getOrThrow()
 
       val baseFileApiDir = fileManager.fromRawFile(
         File(getExternalFilesDir(DIRECTORY_DOWNLOADS), "test")
       )
 
-      fileManager.create(baseFileApiDir)
+      fileManager.createOrError(baseFileApiDir).getOrThrow()
 
       testSuite.runTests(
         baseSAFDir,
@@ -129,7 +125,8 @@ class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
   private fun updateControls() {
     val uri = getTreeUri()
 
-    if (uri != null && SAFHelper.isTreeUri(uri)) {
+    // content://authority/tree/...
+    if (uri != null && uri.pathSegments.firstOrNull() == "tree") {
       open_document_tree_button.isEnabled = false
       forget_document_tree_button.isEnabled = true
       run_tests_button.isEnabled = true
@@ -156,7 +153,7 @@ class MainActivity : AppCompatActivity(), FSAFActivityCallbacks {
   }
 
   private fun storeTreeUri(uri: Uri) {
-    val dir = checkNotNull(fileManager.fromUri(uri)) { "fileManager.fromUri(${uri}) failure" }
+    val dir = fileManager.fromUriOrError(uri).getOrThrow()
 
     check(fileManager.exists(dir)) { "Does not exist" }
     check(fileManager.isDirectory(dir)) { "Not a dir" }

@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.net.Uri
@@ -124,8 +122,8 @@ class PathComparisonTest {
       env.createOnDisk("a2/d.txt", "d")
       val dir = env.baseDir.clone(TestEnvironment.segments("a"))
       val file = env.baseDir.clone(TestEnvironment.segments("a/b/c.txt"))
-      val flatDir = fm.flattenSegments(dir)!!
-      val flatFile = fm.flattenSegments(file)!!
+      val flatDir = fm.flattenSegmentsOrError(dir).getOrThrow()!!
+      val flatFile = fm.flattenSegmentsOrError(file).getOrThrow()!!
 
       check("$name: deep child (segments)", true, fm.isChildOfDirectory(dir, file))
       check("$name: deep child (flattened)", true, fm.isChildOfDirectory(flatDir, flatFile))
@@ -134,7 +132,7 @@ class PathComparisonTest {
       check(
         "$name: file in a sibling is not a child",
         false,
-        fm.isChildOfDirectory(flatDir, fm.flattenSegments(env.baseDir.clone(TestEnvironment.segments("a2/d.txt")))!!)
+        fm.isChildOfDirectory(flatDir, fm.flattenSegmentsOrError(env.baseDir.clone(TestEnvironment.segments("a2/d.txt"))).getOrThrow()!!)
       )
 
       if (backend == Backend.SafOpaqueIds && findPathSupported) {

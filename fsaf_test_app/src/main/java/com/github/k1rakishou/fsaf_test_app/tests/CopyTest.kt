@@ -16,13 +16,13 @@ class CopyTest(
 
   fun runTests(fileManager: FileManager, _scrDir: AbstractFile, _dstDir: AbstractFile, copyTest: CopyTestType) {
     runTest(fileManager, _scrDir) {
-      val srcDir = fileManager.createDir(_scrDir, "src")
-      if (srcDir == null || !fileManager.exists(srcDir) || !fileManager.isDirectory(srcDir)) {
+      val srcDir = fileManager.createDirOrError(_scrDir, "src").getOrThrow()
+      if (!fileManager.exists(srcDir) || !fileManager.isDirectory(srcDir)) {
         throw TestException("Couldn't create src directory")
       }
 
-      val dstDir = fileManager.createDir(_dstDir, "dst")
-      if (dstDir == null || !fileManager.exists(dstDir) || !fileManager.isDirectory(dstDir)) {
+      val dstDir = fileManager.createDirOrError(_dstDir, "dst").getOrThrow()
+      if (!fileManager.exists(dstDir) || !fileManager.isDirectory(dstDir)) {
         throw TestException("Couldn't create dst directory")
       }
 
@@ -37,10 +37,7 @@ class CopyTest(
   private fun copyTest(fileManager: FileManager, srcDir: AbstractFile, dstDir: AbstractFile) {
     createFiles(fileManager, srcDir)
 
-    val copyResult = fileManager.copyDirectoryWithContent(srcDir, dstDir, true)
-    if (!copyResult) {
-      throw TestException("Couldn't copy file from one directory to another")
-    }
+    fileManager.copyDirectoryWithContentOrError(srcDir, dstDir, true).getOrThrow()
 
     val destDirFiles = mutableListOf<AbstractFile>()
 
@@ -56,9 +53,9 @@ class CopyTest(
 
     destDirFiles.forEach { file ->
       if (fileManager.isFile(file)) {
-        fileManager.getInputStream(file)?.use { inputStream ->
+        fileManager.getInputStreamOrError(file).getOrThrow().use { inputStream ->
           DataInputStream(inputStream).use { dis ->
-            val expected = fileManager.getName(file)
+            val expected = fileManager.getNameOrError(file).getOrThrow()
             val actual = dis.readUTF()
 
             if (expected != actual) {
@@ -66,7 +63,7 @@ class CopyTest(
                 "expected = ${expected}, actual = ${actual}")
             }
           }
-        } ?: throw TestException("Couldn't open input stream for file ${file.getFullPath()}")
+        }
       }
     }
   }
@@ -82,17 +79,16 @@ class CopyTest(
     for (dir in 0 until dirs) {
       val dirName = dir.toString()
 
-      val createdDir = fileManager.create(
+      val createdDir = fileManager.createOrError(
         srcDir,
         DirectorySegment(dirName),
         DirectorySegment("$dirName$dirName"),
         DirectorySegment("$dirName$dirName$dirName"),
         DirectorySegment("$dirName$dirName$dirName$dirName"),
         DirectorySegment("$dirName$dirName$dirName$dirName$dirName")
-      )
+      ).getOrThrow()
 
-      if (createdDir == null
-        || !fileManager.exists(createdDir)
+      if (!fileManager.exists(createdDir)
         || !fileManager.isDirectory(createdDir)
       ) {
         throw TestException("Couldn't create directories")
@@ -101,15 +97,14 @@ class CopyTest(
       for (file in 0 until files) {
         val fileName = "${file}.txt"
 
-        val createdFile = fileManager.createFile(createdDir, fileName)
-        if (createdFile == null
-          || !fileManager.exists(createdFile)
+        val createdFile = fileManager.createFileOrError(createdDir, fileName).getOrThrow()
+        if (!fileManager.exists(createdFile)
           || !fileManager.isFile(createdFile)
         ) {
           throw TestException("Couldn't create file ${fileName}")
         }
 
-        fileManager.getOutputStream(createdFile)?.use { outputStream ->
+        fileManager.getOutputStreamOrError(createdFile).getOrThrow().use { outputStream ->
           DataOutputStream(outputStream).use { dos ->
             dos.writeUTF(fileName)
           }

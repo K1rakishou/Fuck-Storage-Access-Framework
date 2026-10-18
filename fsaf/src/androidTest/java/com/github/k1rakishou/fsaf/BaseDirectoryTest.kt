@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.net.Uri
@@ -7,6 +5,7 @@ import com.github.k1rakishou.fsaf.manager.base_directory.BaseDirectory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -29,9 +28,8 @@ class BaseDirectoryTest(private val backend: Backend) {
     env.createOnDisk("file.txt", "content")
 
     // The test grant isn't a persisted one, the app has access through it nonetheless
-    val baseDir = fm.newBaseDirectoryFile(TestBaseDirectory::class.java)
-    assertNotNull(baseDir)
-    assertEquals(listOf("file.txt"), fm.listFiles(baseDir!!).map { file -> fm.getName(file) })
+    val baseDir = fm.newBaseDirectoryFileOrError(TestBaseDirectory::class.java).getOrThrow()
+    assertEquals(listOf("file.txt"), fm.listFilesOrError(baseDir).getOrThrow().map { file -> fm.getNameOrError(file).getOrThrow() })
   }
 
   @Test
@@ -39,7 +37,7 @@ class BaseDirectoryTest(private val backend: Backend) {
     fm.registerBaseDir(TestBaseDirectory::class.java, TestBaseDirectory())
     env.revokeWritePermission()
 
-    assertNull(fm.newBaseDirectoryFile(TestBaseDirectory::class.java))
+    assertTrue(fm.newBaseDirectoryFileOrError(TestBaseDirectory::class.java).exceptionOrNull() is FsafException.NoPermission)
   }
 
   companion object {

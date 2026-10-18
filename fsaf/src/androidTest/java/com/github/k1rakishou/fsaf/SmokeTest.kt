@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import com.github.k1rakishou.fsaf.TestEnvironment.Companion.segments
@@ -21,7 +19,7 @@ class SmokeTest(private val backend: Backend) {
     assertTrue(fm.exists(env.baseDir))
     assertTrue(fm.isDirectory(env.baseDir))
 
-    val file = fm.create(env.baseDir, segments("dir/file.txt"))!!
+    val file = fm.createOrError(env.baseDir, segments("dir/file.txt")).getOrThrow()
     env.write(file, "hello")
 
     assertEquals("hello", env.read(file))

@@ -38,15 +38,14 @@ class FindTests(
 
   private fun test3(fileManager: FileManager, baseDir: AbstractFile) {
     val clonedBaseDir = baseDir.cloneUnsafe("/1/2/3/4/5/6/7/8/")
-    val result = fileManager.flattenSegments(clonedBaseDir)
+    val result = fileManager.flattenSegmentsOrError(clonedBaseDir).getOrThrow()
     if (result != null) {
       throw IllegalStateException("Expected null but got ${result.getFullPath()}")
     }
   }
 
   private fun test2(fileManager: FileManager, baseDir: AbstractFile) {
-    checkNotNull(
-      fileManager.create(
+    fileManager.createOrError(
         baseDir,
         DirectorySegment("1"),
         DirectorySegment("2"),
@@ -57,15 +56,14 @@ class FindTests(
         DirectorySegment("7"),
         DirectorySegment("8"),
         FileSegment("test123.txt")
-      )
-    ) { "Couldn't create \"/1/2/3/4/5/6/7/8/test123.txt\"" }
+      ).getOrThrow()
 
     val clonedBaseDir = baseDir.cloneUnsafe("/1/2/3/4/5/6/7/8/")
-    val flattenedDir = checkNotNull(fileManager.flattenSegments(clonedBaseDir)) {
+    val flattenedDir = checkNotNull(fileManager.flattenSegmentsOrError(clonedBaseDir).getOrThrow()) {
       "Couldn't flatten segments for ${clonedBaseDir.getFullPath()}"
     }
 
-    fileManager.findFile(flattenedDir, "test123.txt").let { test123 ->
+    fileManager.findFileOrError(flattenedDir, "test123.txt").getOrThrow().let { test123 ->
       checkNotNull(test123) { "Couldn't find file test123" }
 
       check(fileManager.exists(test123)) { "test123.txt does not exist" }
@@ -76,8 +74,7 @@ class FindTests(
   }
 
   private fun test1(fileManager: FileManager, baseDir: AbstractFile) {
-    checkNotNull(
-      fileManager.create(
+    fileManager.createOrError(
         baseDir,
         DirectorySegment("1"),
         DirectorySegment("2"),
@@ -88,34 +85,33 @@ class FindTests(
         DirectorySegment("7"),
         DirectorySegment("8"),
         FileSegment("test123.txt")
-      )
-    ) { "Couldn't create \"/1/2/3/4/5/6/7/8/test123.txt\"" }
+      ).getOrThrow()
 
-    fileManager.findFile(baseDir, "1").let { dir1 ->
+    fileManager.findFileOrError(baseDir, "1").getOrThrow().let { dir1 ->
       checkNotNull(dir1) { "Couldn't find dir 1" }
 
-      fileManager.findFile(dir1, "2").let { dir2 ->
+      fileManager.findFileOrError(dir1, "2").getOrThrow().let { dir2 ->
         checkNotNull(dir2) { "Couldn't find dir 2" }
 
-        fileManager.findFile(dir2, "3").let { dir3 ->
+        fileManager.findFileOrError(dir2, "3").getOrThrow().let { dir3 ->
           checkNotNull(dir3) { "Couldn't find dir 3" }
 
-          fileManager.findFile(dir3, "4").let { dir4 ->
+          fileManager.findFileOrError(dir3, "4").getOrThrow().let { dir4 ->
             checkNotNull(dir4) { "Couldn't find dir 4" }
 
-            fileManager.findFile(dir4, "5").let { dir5 ->
+            fileManager.findFileOrError(dir4, "5").getOrThrow().let { dir5 ->
               checkNotNull(dir5) { "Couldn't find dir 5" }
 
-              fileManager.findFile(dir5, "6").let { dir6 ->
+              fileManager.findFileOrError(dir5, "6").getOrThrow().let { dir6 ->
                 checkNotNull(dir6) { "Couldn't find dir 6" }
 
-                fileManager.findFile(dir6, "7").let { dir7 ->
+                fileManager.findFileOrError(dir6, "7").getOrThrow().let { dir7 ->
                   checkNotNull(dir7) { "Couldn't find dir 7" }
 
-                  fileManager.findFile(dir7, "8").let { dir8 ->
+                  fileManager.findFileOrError(dir7, "8").getOrThrow().let { dir8 ->
                     checkNotNull(dir8) { "Couldn't find dir 8" }
 
-                    fileManager.findFile(dir8, "test123.txt").let { test123 ->
+                    fileManager.findFileOrError(dir8, "test123.txt").getOrThrow().let { test123 ->
                       checkNotNull(test123) { "Couldn't find file test123" }
 
                       check(fileManager.exists(test123)) { "test123.txt does not exist" }

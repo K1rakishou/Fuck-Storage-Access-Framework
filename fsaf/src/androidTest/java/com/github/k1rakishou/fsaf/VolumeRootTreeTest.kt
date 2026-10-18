@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package com.github.k1rakishou.fsaf
 
 import android.content.Intent
@@ -39,9 +37,9 @@ class VolumeRootTreeTest {
 
   @Test
   fun basicOperations() {
-    val baseDir = fm.fromUri(treeUri)!!
-    val file = fm.create(baseDir, segments("a/b/file.txt"))!!
-    fm.getOutputStream(file)!!.use { it.write("x".toByteArray()) }
+    val baseDir = fm.fromUriOrError(treeUri).getOrThrow()
+    val file = fm.createOrError(baseDir, segments("a/b/file.txt")).getOrThrow()
+    fm.getOutputStreamOrError(file).getOrThrow().use { it.write("x".toByteArray()) }
 
     val unflattened = baseDir.clone(segments("a/b/file.txt"))
     assertTrue(fm.exists(unflattened))
@@ -51,8 +49,8 @@ class VolumeRootTreeTest {
 
   @Test
   fun B21_unflattenedFile_equalsCreatedFile() {
-    val baseDir = fm.fromUri(treeUri)!!
-    val created = fm.create(baseDir, segments("a/b/file.txt"))!!
+    val baseDir = fm.fromUriOrError(treeUri).getOrThrow()
+    val created = fm.createOrError(baseDir, segments("a/b/file.txt")).getOrThrow()
     val unflattened = baseDir.clone(segments("a/b/file.txt"))
 
     // "root:" + "/a/b/file.txt" vs the provider's "root:a/b/file.txt"
@@ -66,8 +64,8 @@ class VolumeRootTreeTest {
     File(provider.rootDir, "a/b").mkdirs()
     File(provider.rootDir, "a/b/file.txt").writeText("x")
 
-    val baseDir = fm.fromUri(treeUri)!!
-    val snapshot = fm.createSnapshot(baseDir, includeSubDirs = true)
+    val baseDir = fm.fromUriOrError(treeUri).getOrThrow()
+    val snapshot = fm.createSnapshotOrError(baseDir, includeSubDirs = true).getOrThrow()
 
     assertTrue(snapshot.exists(baseDir.clone(segments("a/b/file.txt"))))
   }
