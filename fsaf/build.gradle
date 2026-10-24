@@ -1,5 +1,6 @@
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
+apply plugin: 'org.jetbrains.kotlinx.binary-compatibility-validator'
 
 group='com.github.K1rakishou'
 
@@ -51,4 +52,39 @@ afterEvaluate {
             }
         }
     }
+}
+
+// Public API check (binary-compatibility-validator). The plugin only sets itself up for the kotlin-android plugin,
+// which AGP's built-in Kotlin doesn't apply, so its tasks are registered here on top of the release compilation.
+//   ./gradlew :fsaf:apiDump   writes the current public API to api/fsaf.api (commit it)
+//   ./gradlew :fsaf:apiCheck  fails if the public API differs from api/fsaf.api (part of `check`)
+def committedApiFile = layout.projectDirectory.file('api/fsaf.api')
+
+dependencies {
+    // Normally added by the plugin together with its tasks. Same version as the Kotlin compiler.
+    add('bcv-rt-jvm-cp', "org.jetbrains.kotlin:kotlin-metadata-jvm:$kotlin_version")
+}
+
+afterEvaluate {
+    def apiBuild = tasks.register('apiBuild', kotlinx.validation.KotlinApiBuildTask) {
+        inputClassesDirs.from(tasks.named('compileReleaseKotlin').flatMap { it.destinationDirectory })
+        outputApiFile = layout.buildDirectory.file('api/fsaf.api')
+        runtimeClasspath.from(configurations.named('bcv-rt-jvm-cp-resolver'))
+    }
+
+    tasks.register('apiDump', Copy) {
+        group = 'verification'
+        description = 'Writes the public API of the library to api/fsaf.api'
+        from(apiBuild.flatMap { it.outputApiFile })
+        into(layout.projectDirectory.dir('api'))
+    }
+
+    def apiCheck = tasks.register('apiCheck', kotlinx.validation.KotlinApiCompareTask) {
+        group = 'verification'
+        description = 'Checks that the public API of the library matches api/fsaf.api'
+        projectApiFile = committedApiFile
+        generatedApiFile = apiBuild.flatMap { it.outputApiFile }
+    }
+
+    tasks.named('check') { dependsOn(apiCheck) }
 }

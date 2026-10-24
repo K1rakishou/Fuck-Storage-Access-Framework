@@ -1,0 +1,524 @@
+public final class com/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy : java/lang/Enum {
+	public static final field Ignore Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;
+	public static final field ReplaceBadSymbols Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;
+	public static final field ThrowAnException Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;
+	public static fun values ()[Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;
+}
+
+public final class com/github/k1rakishou/fsaf/FileChooser {
+	public static final field Companion Lcom/github/k1rakishou/fsaf/FileChooser$Companion;
+	public fun <init> (Landroid/content/Context;)V
+	public final fun forgetSAFTree (Landroid/net/Uri;)Z
+	public final fun onActivityResult (IILandroid/content/Intent;)Z
+	public final fun openChooseDirectoryDialog (Lcom/github/k1rakishou/fsaf/callback/directory/DirectoryChooserCallback;)V
+	public final fun openChooseFileDialog (Lcom/github/k1rakishou/fsaf/callback/FileChooserCallback;)V
+	public final fun openChooseMultiSelectFileDialog (Lcom/github/k1rakishou/fsaf/callback/FileMultiSelectChooserCallback;)V
+	public final fun openCreateFileDialog (Ljava/lang/String;Lcom/github/k1rakishou/fsaf/callback/FileCreateCallback;)V
+	public final fun removeCallbacks ()V
+	public final fun setCallbacks (Lcom/github/k1rakishou/fsaf/callback/FSAFActivityCallbacks;)V
+}
+
+public final class com/github/k1rakishou/fsaf/FileChooser$Companion {
+}
+
+public final class com/github/k1rakishou/fsaf/FileManager : com/github/k1rakishou/fsaf/manager/BaseFileManager {
+	public static final field Companion Lcom/github/k1rakishou/fsaf/FileManager$Companion;
+	public static final field DEFAULT_FAT_FILE_NAME_AUTHORITIES Ljava/util/Set;
+	public static final field DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES Ljava/util/Set;
+	public fun <init> (Landroid/content/Context;Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;Lcom/github/k1rakishou/fsaf/manager/base_directory/DirectoryManager;Ljava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;Lcom/github/k1rakishou/fsaf/manager/base_directory/DirectoryManager;Ljava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun addCustomFileManager (Lcom/github/k1rakishou/fsaf/file/FileManagerId;Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;)V
+	public final fun areTheSame (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public final fun baseDirectoryExists (Ljava/lang/Class;)Z
+	public fun canRead (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun canWrite (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public final fun copyDirectoryWithContent (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;ZLkotlin/jvm/functions/Function2;)Z
+	public static synthetic fun copyDirectoryWithContent$default (Lcom/github/k1rakishou/fsaf/FileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;ZLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Z
+	public final fun copyDirectoryWithContentOrError-BWLJW6A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;ZLkotlin/jvm/functions/Function2;)Ljava/lang/Object;
+	public static synthetic fun copyDirectoryWithContentOrError-BWLJW6A$default (Lcom/github/k1rakishou/fsaf/FileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;ZLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun copyFileContents (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public final fun copyFileContentsOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/Segment;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;[Lcom/github/k1rakishou/fsaf/file/Segment;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun createDir (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun createDirOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public final fun createFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun createFileOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public fun createOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public final fun createOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/Segment;)Ljava/lang/Object;
+	public fun createOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Ljava/lang/Object;
+	public final fun createOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;[Lcom/github/k1rakishou/fsaf/file/Segment;)Ljava/lang/Object;
+	public final fun createSnapshot (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Z)Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;
+	public static synthetic fun createSnapshot$default (Lcom/github/k1rakishou/fsaf/FileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;ZILjava/lang/Object;)Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;
+	public final fun createSnapshotOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Z)Ljava/lang/Object;
+	public static synthetic fun createSnapshotOrError-gIAlu-s$default (Lcom/github/k1rakishou/fsaf/FileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;ZILjava/lang/Object;)Ljava/lang/Object;
+	public final fun createUnsafe (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun createUnsafeOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public fun delete (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun deleteContent (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun deleteContentOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun deleteOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun exists (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun findFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun findFileOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public fun flattenSegments (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun flattenSegmentsOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public final fun fromPath (Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/RawFile;
+	public final fun fromRawFile (Ljava/io/File;)Lcom/github/k1rakishou/fsaf/file/RawFile;
+	public final fun fromUri (Landroid/net/Uri;)Lcom/github/k1rakishou/fsaf/file/ExternalFile;
+	public final fun fromUriOrError-IoAF18A (Landroid/net/Uri;)Ljava/lang/Object;
+	public final fun getExternalFileManager ()Lcom/github/k1rakishou/fsaf/manager/ExternalFileManager;
+	public fun getInputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/InputStream;
+	public fun getInputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getLength (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun getName (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/String;
+	public fun getNameOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getOutputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/OutputStream;
+	public fun getOutputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getParcelFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Landroid/os/ParcelFileDescriptor;
+	public fun getParcelFileDescriptorOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Ljava/lang/Object;
+	public final fun getRawFileManager ()Lcom/github/k1rakishou/fsaf/manager/RawFileManager;
+	public fun getSegmentNames (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public final fun isBaseDirAlreadyRegistered (Ljava/lang/Class;Landroid/net/Uri;)Z
+	public final fun isBaseDirAlreadyRegistered (Ljava/lang/Class;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public final fun isBaseDirAlreadyRegistered (Ljava/lang/Class;Ljava/lang/String;)Z
+	public final fun isChildOfDirectory (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun isDirectory (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun isFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun lastModified (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun listFiles (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public fun listFilesOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public final fun newBaseDirectoryFile (Ljava/lang/Class;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun newBaseDirectoryFileOrError-IoAF18A (Ljava/lang/Class;)Ljava/lang/Object;
+	public final fun registerBaseDir (Ljava/lang/Class;Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory;)V
+	public final fun removeCustomFileManager (Lcom/github/k1rakishou/fsaf/file/FileManagerId;)V
+	public final fun traverseDirectory (Lcom/github/k1rakishou/fsaf/file/AbstractFile;ZLcom/github/k1rakishou/fsaf/TraverseMode;Lkotlin/jvm/functions/Function1;)V
+	public final fun unregisterBaseDir (Ljava/lang/Class;)V
+	public fun withFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public fun withFileDescriptorOrError-0E7RQCE (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+}
+
+public final class com/github/k1rakishou/fsaf/FileManager$Companion {
+}
+
+public abstract class com/github/k1rakishou/fsaf/FsafException : java/lang/Exception {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class com/github/k1rakishou/fsaf/FsafException$Failed : com/github/k1rakishou/fsaf/FsafException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class com/github/k1rakishou/fsaf/FsafException$InvalidFileName : com/github/k1rakishou/fsaf/FsafException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun getFileName ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/FsafException$NoPermission : com/github/k1rakishou/fsaf/FsafException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getPath ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/FsafException$NotADirectory : com/github/k1rakishou/fsaf/FsafException {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getPath ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/FsafException$NotAFile : com/github/k1rakishou/fsaf/FsafException {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getPath ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/FsafException$NotFound : com/github/k1rakishou/fsaf/FsafException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getPath ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/TraverseMode : java/lang/Enum {
+	public static final field Both Lcom/github/k1rakishou/fsaf/TraverseMode;
+	public static final field OnlyDirs Lcom/github/k1rakishou/fsaf/TraverseMode;
+	public static final field OnlyFiles Lcom/github/k1rakishou/fsaf/TraverseMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun includeDirs ()Z
+	public final fun includeFiles ()Z
+	public static fun valueOf (Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/TraverseMode;
+	public static fun values ()[Lcom/github/k1rakishou/fsaf/TraverseMode;
+}
+
+public abstract interface class com/github/k1rakishou/fsaf/callback/ChooserCallback {
+}
+
+public abstract interface class com/github/k1rakishou/fsaf/callback/FSAFActivityCallbacks {
+	public abstract fun fsafStartActivityForResult (Landroid/content/Intent;I)V
+}
+
+public abstract class com/github/k1rakishou/fsaf/callback/FileChooserCallback : com/github/k1rakishou/fsaf/callback/SingleItemChooserCallback {
+	public fun <init> ()V
+}
+
+public abstract class com/github/k1rakishou/fsaf/callback/FileCreateCallback : com/github/k1rakishou/fsaf/callback/SingleItemChooserCallback {
+	public fun <init> ()V
+}
+
+public abstract class com/github/k1rakishou/fsaf/callback/FileMultiSelectChooserCallback : com/github/k1rakishou/fsaf/callback/MultiSelectChooserCallback {
+	public fun <init> ()V
+}
+
+public abstract interface class com/github/k1rakishou/fsaf/callback/MultiSelectChooserCallback : com/github/k1rakishou/fsaf/callback/ChooserCallback {
+	public abstract fun onCancel (Ljava/lang/String;)V
+	public abstract fun onResult (Ljava/util/List;)V
+}
+
+public abstract interface class com/github/k1rakishou/fsaf/callback/SingleItemChooserCallback : com/github/k1rakishou/fsaf/callback/ChooserCallback {
+	public abstract fun onCancel (Ljava/lang/String;)V
+	public abstract fun onResult (Landroid/net/Uri;)V
+}
+
+public abstract class com/github/k1rakishou/fsaf/callback/directory/DirectoryChooserCallback : com/github/k1rakishou/fsaf/callback/SingleItemChooserCallback {
+	public fun <init> ()V
+}
+
+public abstract class com/github/k1rakishou/fsaf/callback/directory/PermanentDirectoryChooserCallback : com/github/k1rakishou/fsaf/callback/directory/DirectoryChooserCallback {
+	public fun <init> ()V
+}
+
+public abstract class com/github/k1rakishou/fsaf/callback/directory/TemporaryDirectoryCallback : com/github/k1rakishou/fsaf/callback/directory/DirectoryChooserCallback {
+	public fun <init> ()V
+}
+
+public class com/github/k1rakishou/fsaf/document_file/CachingDocumentFile {
+	public fun <init> (Landroid/content/Context;Landroidx/documentfile/provider/DocumentFile;)V
+	public fun canRead ()Z
+	public fun canWrite ()Z
+	public final fun delete ()Z
+	public fun exists ()Z
+	protected final fun getAppContext ()Landroid/content/Context;
+	public final fun getDelegate ()Landroidx/documentfile/provider/DocumentFile;
+	public fun isDirectory ()Z
+	public fun isFile ()Z
+	public fun isVirtual ()Z
+	public fun lastModified ()J
+	public fun length ()J
+	public fun name ()Ljava/lang/String;
+	public fun uri ()Landroid/net/Uri;
+}
+
+public final class com/github/k1rakishou/fsaf/document_file/SnapshotDocumentFile : com/github/k1rakishou/fsaf/document_file/CachingDocumentFile {
+	public fun <init> (Landroid/content/Context;Landroidx/documentfile/provider/DocumentFile;Ljava/lang/String;Ljava/lang/String;IJJ)V
+	public fun canRead ()Z
+	public fun canWrite ()Z
+	public fun exists ()Z
+	public fun isDirectory ()Z
+	public fun isFile ()Z
+	public fun isVirtual ()Z
+	public fun lastModified ()J
+	public fun length ()J
+	public fun name ()Ljava/lang/String;
+}
+
+public abstract class com/github/k1rakishou/fsaf/file/AbstractFile : com/github/k1rakishou/fsaf/file/HasFileManagerId {
+	public fun <init> (Lcom/github/k1rakishou/fsaf/file/Root;Ljava/util/List;)V
+	public final fun clone (Lcom/github/k1rakishou/fsaf/file/Segment;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun clone (Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun clone ([Lcom/github/k1rakishou/fsaf/file/Segment;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	protected abstract fun cloneInternal (Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public final fun cloneUnsafe (Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFileRoot ()Lcom/github/k1rakishou/fsaf/file/Root;
+	public final fun getFileSegments ()Ljava/util/List;
+	public abstract fun getFullPath ()Ljava/lang/String;
+	protected final fun getRoot ()Lcom/github/k1rakishou/fsaf/file/Root;
+	protected final fun getSegments ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/file/DirectorySegment : com/github/k1rakishou/fsaf/file/Segment {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class com/github/k1rakishou/fsaf/file/ExternalFile : com/github/k1rakishou/fsaf/file/AbstractFile {
+	public static final field Companion Lcom/github/k1rakishou/fsaf/file/ExternalFile$Companion;
+	public fun <init> (Landroid/content/Context;Lcom/github/k1rakishou/fsaf/file/Root;Ljava/util/List;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcom/github/k1rakishou/fsaf/file/Root;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun cloneInternal (Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun getFileManagerId ()Lcom/github/k1rakishou/fsaf/file/FileManagerId;
+	public fun getFullPath ()Ljava/lang/String;
+	public final fun getUri ()Landroid/net/Uri;
+}
+
+public final class com/github/k1rakishou/fsaf/file/ExternalFile$Companion {
+	public final fun getFILE_MANAGER_ID ()Lcom/github/k1rakishou/fsaf/file/FileManagerId;
+}
+
+public final class com/github/k1rakishou/fsaf/file/FileDescriptorMode : java/lang/Enum {
+	public static final field Read Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;
+	public static final field Write Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;
+	public static final field WriteTruncate Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getMode ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;
+	public static fun values ()[Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;
+}
+
+public final class com/github/k1rakishou/fsaf/file/FileManagerId {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/file/FileSegment : com/github/k1rakishou/fsaf/file/Segment {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class com/github/k1rakishou/fsaf/file/HasFileManagerId {
+	public abstract fun getFileManagerId ()Lcom/github/k1rakishou/fsaf/file/FileManagerId;
+}
+
+public final class com/github/k1rakishou/fsaf/file/RawFile : com/github/k1rakishou/fsaf/file/AbstractFile {
+	public static final field Companion Lcom/github/k1rakishou/fsaf/file/RawFile$Companion;
+	public fun <init> (Lcom/github/k1rakishou/fsaf/file/Root;Ljava/util/List;)V
+	public synthetic fun <init> (Lcom/github/k1rakishou/fsaf/file/Root;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun cloneInternal (Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun getFileManagerId ()Lcom/github/k1rakishou/fsaf/file/FileManagerId;
+	public fun getFullPath ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/file/RawFile$Companion {
+	public final fun getFILE_MANAGER_ID ()Lcom/github/k1rakishou/fsaf/file/FileManagerId;
+}
+
+public abstract class com/github/k1rakishou/fsaf/file/Root {
+	public synthetic fun <init> (Ljava/lang/Object;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clone ()Lcom/github/k1rakishou/fsaf/file/Root;
+	public final fun getHolder ()Ljava/lang/Object;
+	public final fun name ()Ljava/lang/String;
+}
+
+public final class com/github/k1rakishou/fsaf/file/Root$DirRoot : com/github/k1rakishou/fsaf/file/Root {
+	public fun <init> (Ljava/lang/Object;)V
+}
+
+public final class com/github/k1rakishou/fsaf/file/Root$FileRoot : com/github/k1rakishou/fsaf/file/Root {
+	public fun <init> (Ljava/lang/Object;Ljava/lang/String;)V
+	public final fun getFileName ()Ljava/lang/String;
+}
+
+public abstract class com/github/k1rakishou/fsaf/file/Segment {
+	public fun <init> (Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getName ()Ljava/lang/String;
+	public final fun isFileName ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/github/k1rakishou/fsaf/manager/BaseFileManager {
+	public abstract fun canRead (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public abstract fun canWrite (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun createOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public abstract fun createOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Ljava/lang/Object;
+	public fun delete (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun deleteContent (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public abstract fun deleteContentOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public abstract fun deleteOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public abstract fun exists (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun findFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public abstract fun findFileOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public fun flattenSegments (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public abstract fun flattenSegmentsOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getInputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/InputStream;
+	public abstract fun getInputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public abstract fun getLength (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun getName (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/String;
+	public abstract fun getNameOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getOutputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/OutputStream;
+	public abstract fun getOutputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getParcelFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Landroid/os/ParcelFileDescriptor;
+	public abstract fun getParcelFileDescriptorOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Ljava/lang/Object;
+	public abstract fun getSegmentNames (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public abstract fun isDirectory (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public abstract fun isFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public abstract fun lastModified (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun listFiles (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public abstract fun listFilesOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun withFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public abstract fun withFileDescriptorOrError-0E7RQCE (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+}
+
+public final class com/github/k1rakishou/fsaf/manager/BaseFileManager$DefaultImpls {
+	public static fun create (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public static fun create (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public static fun createOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public static fun delete (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public static fun deleteContent (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public static fun findFile (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public static fun flattenSegments (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public static fun getInputStream (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/InputStream;
+	public static fun getName (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/String;
+	public static fun getOutputStream (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/OutputStream;
+	public static fun getParcelFileDescriptor (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Landroid/os/ParcelFileDescriptor;
+	public static fun listFiles (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public static fun withFileDescriptor (Lcom/github/k1rakishou/fsaf/manager/BaseFileManager;Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+}
+
+public class com/github/k1rakishou/fsaf/manager/ExternalFileManager : com/github/k1rakishou/fsaf/manager/BaseFileManager {
+	public static final field Companion Lcom/github/k1rakishou/fsaf/manager/ExternalFileManager$Companion;
+	public fun <init> (Landroid/content/Context;Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;Lcom/github/k1rakishou/fsaf/manager/base_directory/DirectoryManager;Ljava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;Lcom/github/k1rakishou/fsaf/manager/base_directory/DirectoryManager;Ljava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun canRead (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun canWrite (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun createOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun createOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Ljava/lang/Object;
+	public fun delete (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun deleteContent (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun deleteContentOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun deleteOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun exists (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun findFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun findFileOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public fun flattenSegments (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun flattenSegmentsOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	protected final fun getAppContext ()Landroid/content/Context;
+	protected final fun getBadPathSymbolResolutionStrategy ()Lcom/github/k1rakishou/fsaf/BadPathSymbolResolutionStrategy;
+	protected final fun getFatFileNameAuthorities ()Ljava/util/Set;
+	public fun getInputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/InputStream;
+	public fun getInputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getLength (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun getName (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/String;
+	public fun getNameOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getOutputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/OutputStream;
+	public fun getOutputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getParcelFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Landroid/os/ParcelFileDescriptor;
+	public fun getParcelFileDescriptorOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Ljava/lang/Object;
+	protected final fun getPathBasedDocumentIdAuthorities ()Ljava/util/Set;
+	public fun getSegmentNames (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public fun isDirectory (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun isFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun lastModified (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun listFiles (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public fun listFilesOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	protected final fun openOrError-gIAlu-s (Landroid/net/Uri;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	protected final fun providerSegments (Lcom/github/k1rakishou/fsaf/document_file/CachingDocumentFile;Ljava/util/List;)Ljava/util/List;
+	public fun withFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public fun withFileDescriptorOrError-0E7RQCE (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+}
+
+public final class com/github/k1rakishou/fsaf/manager/ExternalFileManager$Companion {
+}
+
+public final class com/github/k1rakishou/fsaf/manager/RawFileManager : com/github/k1rakishou/fsaf/manager/BaseFileManager {
+	public fun <init> ()V
+	public fun canRead (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun canWrite (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun create (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun createOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun createOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Ljava/lang/Object;
+	public fun delete (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun deleteContent (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun deleteContentOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun deleteOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun exists (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun findFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun findFileOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public fun flattenSegments (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/file/AbstractFile;
+	public fun flattenSegmentsOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getInputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/InputStream;
+	public fun getInputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getLength (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun getName (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/String;
+	public fun getNameOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getOutputStream (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/io/OutputStream;
+	public fun getOutputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getParcelFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Landroid/os/ParcelFileDescriptor;
+	public fun getParcelFileDescriptorOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;)Ljava/lang/Object;
+	public fun getSegmentNames (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public fun isDirectory (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun isFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun lastModified (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun listFiles (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public fun listFilesOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun withFileDescriptor (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public fun withFileDescriptorOrError-0E7RQCE (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Lcom/github/k1rakishou/fsaf/file/FileDescriptorMode;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+}
+
+public final class com/github/k1rakishou/fsaf/manager/SnapshotFileManager : com/github/k1rakishou/fsaf/manager/ExternalFileManager {
+	public fun canRead (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun canWrite (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun createOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun createOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/util/List;)Ljava/lang/Object;
+	public fun deleteContentOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun deleteOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun exists (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun findFileOrError-gIAlu-s (Lcom/github/k1rakishou/fsaf/file/AbstractFile;Ljava/lang/String;)Ljava/lang/Object;
+	public fun flattenSegmentsOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getInputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getLength (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun getNameOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getOutputStreamOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+	public fun getSegmentNames (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/util/List;
+	public fun isDirectory (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun isFile (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun lastModified (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)J
+	public fun listFilesOrError-IoAF18A (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Ljava/lang/Object;
+}
+
+public abstract class com/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory {
+	public static final field Companion Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$Companion;
+	public static final field TAG Ljava/lang/String;
+	public fun <init> ()V
+	public abstract fun currentActiveBaseDirType ()Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$ActiveBaseDirType;
+	public final fun dirPath ()Ljava/lang/String;
+	public abstract fun getDirFile ()Ljava/io/File;
+	public abstract fun getDirUri ()Landroid/net/Uri;
+	public final fun isBaseDir (Landroid/net/Uri;)Z
+	public final fun isBaseDir (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public final fun isBaseDir (Ljava/io/File;)Z
+	public final fun isBaseDir (Ljava/lang/String;)Z
+}
+
+public final class com/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$ActiveBaseDirType : java/lang/Enum {
+	public static final field JavaFileBaseDir Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$ActiveBaseDirType;
+	public static final field SafBaseDir Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$ActiveBaseDirType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$ActiveBaseDirType;
+	public static fun values ()[Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$ActiveBaseDirType;
+}
+
+public final class com/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory$Companion {
+}
+
+public class com/github/k1rakishou/fsaf/manager/base_directory/DirectoryManager {
+	public static final field Companion Lcom/github/k1rakishou/fsaf/manager/base_directory/DirectoryManager$Companion;
+	public fun <init> (Landroid/content/Context;)V
+	public final fun checkBaseDirSafStillHasPermissions (Landroid/net/Uri;)Z
+	public fun getBaseDir (Landroid/net/Uri;)Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory;
+	public fun getBaseDirByClass (Ljava/lang/Class;)Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory;
+	public fun getBaseDirThisFileBelongsTo (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory;
+	public final fun isAlreadyRegistered (Ljava/lang/Class;Landroid/net/Uri;)Z
+	public final fun isAlreadyRegistered (Ljava/lang/Class;Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public final fun isAlreadyRegistered (Ljava/lang/Class;Ljava/lang/String;)Z
+	public fun isBaseDir (Landroid/net/Uri;)Z
+	public fun isBaseDir (Lcom/github/k1rakishou/fsaf/document_file/CachingDocumentFile;)Z
+	public fun isBaseDir (Lcom/github/k1rakishou/fsaf/file/AbstractFile;)Z
+	public fun registerBaseDir (Ljava/lang/Class;Lcom/github/k1rakishou/fsaf/manager/base_directory/BaseDirectory;)V
+	public fun unregisterBaseDir (Ljava/lang/Class;)V
+}
+
+public final class com/github/k1rakishou/fsaf/manager/base_directory/DirectoryManager$Companion {
+}
+
