@@ -16,7 +16,8 @@ import org.junit.runners.Parameterized
  * counts are deterministic, unlike timings, so they make reliable regression tests. Timings are
  * logged under the [BENCH_TAG] tag for before/after comparisons.
  *
- * Budgets for [Backend.SafPathIds] are the targets from FINDINGS.md (P1-P5). Budgets for
+ * Budgets for [Backend.SafPathIds] are what path-based document ids allow (lookups without listing
+ * directories). Budgets for
  * [Backend.SafOpaqueIds] are what listing-based lookup fundamentally needs (one listing per path
  * segment) and only guard against regressions.
  * */
@@ -27,7 +28,7 @@ class PerformanceTest(private val backend: Backend) {
   private val pathIds = backend == Backend.SafPathIds
 
   @Test
-  fun P1_exists_ofDeepFile() {
+  fun exists_ofDeepFile() {
     env.createOnDisk("a/b/c/d/file.txt")
     val file = env.baseDir.clone(segments("a/b/c/d/file.txt"))
 
@@ -41,7 +42,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P1_getLength_inLargeDirectory() {
+  fun getLength_inLargeDirectory() {
     for (i in 0 until LARGE_DIR_SIZE) {
       env.createOnDisk("big/file_$i.txt")
     }
@@ -57,7 +58,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P1_repeatedLookups_inLargeDirectory_benchmark() {
+  fun repeatedLookups_inLargeDirectory_benchmark() {
     for (i in 0 until LARGE_DIR_SIZE) {
       env.createOnDisk("big/file_$i.txt")
     }
@@ -76,7 +77,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P2_existsIsFileThenRead() {
+  fun existsIsFileThenRead() {
     env.createOnDisk("dir/file.txt", "content")
     val file = env.baseDir.clone(segments("dir/file.txt"))
 
@@ -95,7 +96,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P2_delete() {
+  fun delete() {
     env.createOnDisk("dir/file.txt")
     val file = env.baseDir.clone(segments("dir/file.txt"))
 
@@ -110,7 +111,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P3_fromUri_thenBasicProperties() {
+  fun fromUri_thenBasicProperties() {
     val stats = measure("fromUri + isDirectory + getName") {
       val dir = fm.fromUriOrError(env.treeUri()).getOrThrow()
       assertTrue(fm.isDirectory(dir))
@@ -121,7 +122,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P3_fromUri_ofFile() {
+  fun fromUri_ofFile() {
     env.createOnDisk("dir/file.txt", "content")
     val created = fm.flattenSegmentsOrError(env.baseDir.clone(segments("dir/file.txt"))).getOrThrow()!!
     val uri = Uri.parse(created.getFullPath())
@@ -139,7 +140,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P4_copyDirectoryIntoSaf() {
+  fun copyDirectoryIntoSaf() {
     val rawEnv = TestEnvironment(Backend.RawFiles)
     for (d in 0 until 3) {
       for (f in 0 until COPY_FILES_PER_DIR) {
@@ -166,7 +167,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P10_areTheSame_ofDifferentPaths_doesNotQuery() {
+  fun areTheSame_ofDifferentPaths_doesNotQuery() {
     env.createOnDisk("a/file.txt")
     env.createOnDisk("b/file.txt")
     val a = env.baseDir.clone(segments("a"))
@@ -177,7 +178,7 @@ class PerformanceTest(private val backend: Backend) {
   }
 
   @Test
-  fun P7_openStreams_benchmark() {
+  fun openStreams_benchmark() {
     for (i in 0 until STREAM_FILES) {
       env.createOnDisk("dir/file_$i.txt", "content")
     }
@@ -193,7 +194,7 @@ class PerformanceTest(private val backend: Backend) {
     }
 
     // Just the openDocument calls: the type comes from the listing, existence and permissions are
-    // checked by opening (P7)
+    // checked by opening
     assertBudget(stats, maxTotal = 2 * STREAM_FILES)
   }
 

@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
 /**
- * B28: a directory given as a plain document uri (content://authority/document/X, no tree part)
+ * A directory given as a plain document uri (content://authority/document/X, no tree part)
  * must work like one inside a tree.
  * */
 @RunWith(Parameterized::class)

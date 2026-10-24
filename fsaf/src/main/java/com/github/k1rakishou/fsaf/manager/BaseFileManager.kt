@@ -32,7 +32,8 @@ interface BaseFileManager {
    * Existing files and directories are reused.
    *
    * Fails with [FsafException.InvalidFileName] for SAF files when the provider would create one of
-   * the names under a different name (see FileManager's fatFileNameAuthorities), with
+   * the names under a different name (see FileManager's fatFileNameAuthorities) and the strategy is
+   * [com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy.ThrowAnException], with
    * [FsafException.NotADirectory] when something on the way is a file, and with
    * [FsafException.NotAFile]/[FsafException.NotADirectory] when the last segment already exists as
    * the other type.

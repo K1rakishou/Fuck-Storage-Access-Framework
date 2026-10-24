@@ -48,7 +48,7 @@ class VolumeRootTreeTest {
   }
 
   @Test
-  fun B21_unflattenedFile_equalsCreatedFile() {
+  fun unflattenedFile_equalsCreatedFile() {
     val baseDir = fm.fromUriOrError(treeUri).getOrThrow()
     val created = fm.createOrError(baseDir, segments("a/b/file.txt")).getOrThrow()
     val unflattened = baseDir.clone(segments("a/b/file.txt"))
@@ -60,7 +60,7 @@ class VolumeRootTreeTest {
   }
 
   @Test
-  fun B23_snapshot_seesExistingFiles() {
+  fun snapshot_seesExistingFiles() {
     File(provider.rootDir, "a/b").mkdirs()
     File(provider.rootDir, "a/b/file.txt").writeText("x")
 

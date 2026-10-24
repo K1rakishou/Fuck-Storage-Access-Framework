@@ -35,21 +35,25 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * [fatFileNameAuthorities] are the authorities of DocumentsProviders that replace characters
  * invalid on FAT (`" * : < > ? \ |` and control characters) with '_' when creating a document (like
- * ExternalStorageProvider). `createOrError()` fails with [FsafException.InvalidFileName] for such
- * names there, instead of creating a file with a different name.
+ * ExternalStorageProvider). [badPathSymbolResolutionStrategy] decides what happens with such names
+ * there: by default they are replaced the same way, both when creating and when looking files up,
+ * so "a:b.txt" consistently refers to "a_b.txt" (see [BadPathSymbolResolutionStrategy]).
  *
  * Operations that can fail return a [Result] whose failure is an [FsafException] (see
  * [BaseFileManager]). The old nullable/Boolean functions are deprecated wrappers.
  * */
 class FileManager(
   private val appContext: Context,
+  private val badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy =
+    BadPathSymbolResolutionStrategy.ReplaceBadSymbols,
   private val directoryManager: DirectoryManager = DirectoryManager(appContext),
   private val pathBasedDocumentIdAuthorities: Set<String> = DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES,
   private val fatFileNameAuthorities: Set<String> = DEFAULT_FAT_FILE_NAME_AUTHORITIES
 ) : BaseFileManager {
   private val managers = ConcurrentHashMap<FileManagerId, BaseFileManager>()
-  private val externalFileManager: BaseFileManager = ExternalFileManager(
+  private val externalFileManager = ExternalFileManager(
     appContext,
+    badPathSymbolResolutionStrategy,
     directoryManager,
     pathBasedDocumentIdAuthorities,
     fatFileNameAuthorities
@@ -111,13 +115,13 @@ class FileManager(
       ?: return Result.failure(FsafException.NotFound(uri.toString()))
 
     if (!documentFile.isFile()) {
-      return Result.success(ExternalFile(appContext, Root.DirRoot(documentFile)))
+      return Result.success(externalFileManager.newExternalFile(Root.DirRoot(documentFile)))
     }
 
     val filename = documentFile.name()
       ?: return Result.failure(FsafException.Failed("The provider returned no name for $uri"))
 
-    return Result.success(ExternalFile(appContext, Root.FileRoot(documentFile, filename)))
+    return Result.success(externalFileManager.newExternalFile(Root.FileRoot(documentFile, filename)))
   }
 
   @Deprecated("Use fromUriOrError()", ReplaceWith("fromUriOrError(uri).getOrNull()"))
@@ -235,7 +239,7 @@ class FileManager(
           return Result.failure(FsafException.NotADirectory(dirUri.toString()))
         }
 
-        Result.success(ExternalFile(appContext, Root.DirRoot(treeDirectory)))
+        Result.success(externalFileManager.newExternalFile(Root.DirRoot(treeDirectory)))
       }
       BaseDirectory.ActiveBaseDirType.JavaFileBaseDir -> {
         val dirFile = checkNotNull(baseDir.getDirFile()) {
@@ -386,9 +390,11 @@ class FileManager(
    * if [updateFunc] returns true that means that we need to cancel the copying (which still counts
    * as a success). If [updateFunc] is not provided then there is no way to cancel this method.
    *
-   * Fails with [FsafException.InvalidFileName] if the destination's provider wouldn't keep one of
-   * the names (see [fatFileNameAuthorities]), checked before anything is copied. Other failures
-   * stop the copy where it is.
+   * Names the destination's provider wouldn't keep (see [fatFileNameAuthorities]) are handled by
+   * [badPathSymbolResolutionStrategy]: replaced by default, with
+   * [BadPathSymbolResolutionStrategy.ThrowAnException] the copy fails with
+   * [FsafException.InvalidFileName] before anything is copied. Other failures stop the copy where it
+   * is.
    * */
   @CheckResult
   fun copyDirectoryWithContentOrError(
@@ -424,7 +430,9 @@ class FileManager(
       ?: return Result.failure(FsafException.NotFound(destDir.getFullPath()))
 
     // Names the destination's provider wouldn't keep are rejected before anything is copied
-    (managers[destRoot.getFileManagerId()] as? ExternalFileManager)
+    // (ThrowAnException only)
+    val destExternalFileManager = managers[destRoot.getFileManagerId()] as? ExternalFileManager
+    destExternalFileManager
       ?.invalidFileName(destRoot, entries.map { entry -> entry.relativePath.last() })
       ?.let { error -> return Result.failure(error) }
 
@@ -441,7 +449,9 @@ class FileManager(
         "copyDirectoryWithContent() parent of ${entry.relativePath} wasn't created"
       }
 
-      val name = entry.relativePath.last()
+      // The name it gets in the destination (ReplaceBadSymbols), to compare with what's already there
+      val name = destExternalFileManager?.providerName(parentDir, entry.relativePath.last())
+        ?: entry.relativePath.last()
       val segment = if (entry.isDirectory) DirectorySegment(name) else FileSegment(name)
 
       val alreadyExists = parentPath !in freshDirs &&
@@ -719,6 +729,7 @@ class FileManager(
         directoryManager,
         snapshotRoot.getFileRoot<CachingDocumentFile>().holder,
         includeSubDirs,
+        badPathSymbolResolutionStrategy,
         pathBasedDocumentIdAuthorities,
         fatFileNameAuthorities
       )
@@ -838,7 +849,8 @@ class FileManager(
 
     /**
      * Default for the fatFileNameAuthorities parameter: providers that replace characters invalid on
-     * FAT with '_' when creating a document ("a:b.txt" becomes "a_b.txt").
+     * FAT with '_' when creating a document ("a:b.txt" becomes "a_b.txt"). See
+     * [BadPathSymbolResolutionStrategy] for how FSAF handles such names.
      * */
     @JvmField
     val DEFAULT_FAT_FILE_NAME_AUTHORITIES: Set<String> = setOf(StorageLocations.EXTERNAL_STORAGE_AUTHORITY)

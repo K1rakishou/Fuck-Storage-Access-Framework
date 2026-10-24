@@ -20,8 +20,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 
 /**
- * Basic file operations that must behave the same on every [Backend]. Tests named after a
- * finding ID (see FINDINGS.md) reproduce that finding.
+ * Basic file operations that must behave the same on every [Backend].
  * */
 @RunWith(Parameterized::class)
 class FileOperationsTest(private val backend: Backend) {
@@ -53,7 +52,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B25_create_withBaseDirThatHasSegments_createsInsideIt() {
+  fun create_withBaseDirThatHasSegments_createsInsideIt() {
     env.mkdirsOnDisk("a")
     val dirWithSegments = env.baseDir.clone(DirectorySegment("a"))
 
@@ -64,7 +63,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B19_create_ofExistingFileWithoutSegments_returnsIt() {
+  fun create_ofExistingFileWithoutSegments_returnsIt() {
     env.createOnDisk("file.txt", "content")
     val file = if (backend.isSaf) {
       fm.flattenSegmentsOrError(env.baseDir.clone(segments("file.txt"))).getOrThrow()!!
@@ -108,7 +107,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B3_overwriteWithShorterContent_truncatesFile() {
+  fun overwriteWithShorterContent_truncatesFile() {
     val file = fm.createOrError(env.baseDir, segments("file.txt")).getOrThrow()
     env.write(file, "a much longer original content")
     env.write(file, "short")
@@ -118,7 +117,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B4_deleteListedFile_thenExistsReturnsFalse() {
+  fun deleteListedFile_thenExistsReturnsFalse() {
     env.createOnDisk("file.txt", "content")
 
     val listed = fm.listFilesOrError(env.baseDir).getOrThrow().single()
@@ -130,7 +129,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B4_deleteFileFromUri_thenExistsReturnsFalse() {
+  fun deleteFileFromUri_thenExistsReturnsFalse() {
     if (!backend.isSaf) {
       return
     }
@@ -144,7 +143,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B4_listedFile_lengthIsFreshAfterWrite() {
+  fun listedFile_lengthIsFreshAfterWrite() {
     env.createOnDisk("file.txt", "1")
     val listed = fm.listFilesOrError(env.baseDir).getOrThrow().single()
     assertEquals(1L, fm.getLength(listed))
@@ -154,7 +153,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B1_listFiles_largeMixedDirectory_directoriesFirst() {
+  fun listFiles_largeMixedDirectory_directoriesFirst() {
     // Interleave dirs and files so a broken comparator has plenty of chances to misbehave
     for (i in 0 until 100) {
       if (i % 3 == 0) env.mkdirsOnDisk("dir_$i") else env.createOnDisk("file_$i.txt")
@@ -205,7 +204,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B10_findFile_prefersExactCaseMatch() {
+  fun findFile_prefersExactCaseMatch() {
     // The test providers and raw files live in app-private storage, which is case-sensitive
     env.createOnDisk("Foo.txt", "upper")
     env.createOnDisk("foo.txt", "lower")
@@ -218,7 +217,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B9_specialCharactersInNames_roundTrip() {
+  fun specialCharactersInNames_roundTrip() {
     val names = withoutFatInvalidOnPathIds(
       listOf("with space.txt", "hash#1.txt", "percent%41.txt", "question?.txt", "plus+amp&.txt")
     )
@@ -246,7 +245,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B9_unflattenedUri_ofSpecialCharacters_isValidAndMatchesProviderUri() {
+  fun unflattenedUri_ofSpecialCharacters_isValidAndMatchesProviderUri() {
     if (!backend.isSaf) {
       return
     }
@@ -270,7 +269,7 @@ class FileOperationsTest(private val backend: Backend) {
     }
   }
 
-  /** The path-id provider rejects FAT-invalid names like ExternalStorageProvider (B27) */
+  /** The path-id provider changes FAT-invalid names like ExternalStorageProvider (see [InvalidFileNamesTest]) */
   private fun withoutFatInvalidOnPathIds(names: List<String>): List<String> {
     if (backend != Backend.SafPathIds) {
       return names
@@ -280,7 +279,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B20_listedFile_isAFile() {
+  fun listedFile_isAFile() {
     env.createOnDisk("dir/sub/x.txt")
     env.createOnDisk("dir/file.txt", "content")
     val dir = env.baseDir.clone(segments("dir"))
@@ -315,7 +314,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B11_listedFile_withoutWritePermission_cannotBeWritten() {
+  fun listedFile_withoutWritePermission_cannotBeWritten() {
     if (!backend.isSaf) {
       return
     }
@@ -329,7 +328,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B13_getLength_ofListedDirectory_doesNotThrow() {
+  fun getLength_ofListedDirectory_doesNotThrow() {
     env.mkdirsOnDisk("dir")
     val listed = fm.listFilesOrError(env.baseDir).getOrThrow().single()
 
@@ -338,7 +337,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B2_withFileDescriptor_writeTruncate_truncates() {
+  fun withFileDescriptor_writeTruncate_truncates() {
     val file = fm.createOrError(env.baseDir, segments("file.txt")).getOrThrow()
     env.write(file, "hello world")
 
@@ -350,7 +349,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B7_getParcelFileDescriptor_ofUnflattenedFile_opensThatFile() {
+  fun getParcelFileDescriptor_ofUnflattenedFile_opensThatFile() {
     env.createOnDisk("dir/file.txt", "abc")
     val unflattened = env.baseDir.clone(segments("dir/file.txt"))
 
@@ -361,7 +360,7 @@ class FileOperationsTest(private val backend: Backend) {
   }
 
   @Test
-  fun B8_withFileDescriptor_funcReturningNull_returnsNull() {
+  fun withFileDescriptor_funcReturningNull_returnsNull() {
     val file = fm.createOrError(env.baseDir, segments("file.txt")).getOrThrow()
 
     val result: String? = fm.withFileDescriptorOrError(file, FileDescriptorMode.Read) { null }.getOrThrow()

@@ -3,8 +3,6 @@ package com.github.k1rakishou.fsaf
 import android.net.Uri
 import com.github.k1rakishou.fsaf.manager.base_directory.BaseDirectory
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,7 +21,7 @@ class BaseDirectoryTest(private val backend: Backend) {
   }
 
   @Test
-  fun P11_newBaseDirectoryFile_withGrantedTree() {
+  fun newBaseDirectoryFile_withGrantedTree() {
     fm.registerBaseDir(TestBaseDirectory::class.java, TestBaseDirectory())
     env.createOnDisk("file.txt", "content")
 
@@ -33,7 +31,7 @@ class BaseDirectoryTest(private val backend: Backend) {
   }
 
   @Test
-  fun P11_newBaseDirectoryFile_withoutWriteAccess_isNull() {
+  fun newBaseDirectoryFile_withoutWriteAccess_isNull() {
     fm.registerBaseDir(TestBaseDirectory::class.java, TestBaseDirectory())
     env.revokeWritePermission()
 

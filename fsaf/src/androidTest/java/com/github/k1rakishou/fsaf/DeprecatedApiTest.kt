@@ -88,6 +88,8 @@ class DeprecatedApiTest(private val backend: Backend) {
       return
     }
 
+    val env = TestEnvironment(backend, BadPathSymbolResolutionStrategy.ThrowAnException)
+    val fm = env.fileManager
     assertThrows(FsafException.InvalidFileName::class.java) { fm.create(env.baseDir, segments("a:b.txt")) }
     assertThrows(FsafException.InvalidFileName::class.java) { fm.createFile(env.baseDir, "a:b.txt") }
   }

@@ -6,11 +6,36 @@ import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
 import com.github.k1rakishou.fsaf.util.FSAFUtils
 import com.github.k1rakishou.fsaf.util.SAFHelper
 
-class ExternalFile(
+class ExternalFile internal constructor(
   private val appContext: Context,
   root: Root<CachingDocumentFile>,
-  segments: List<Segment> = listOf()
-) : AbstractFile(root, segments) {
+  segments: List<Segment>,
+  /**
+   * Replace characters invalid on FAT in segment names with '_', like the provider does when creating
+   * documents (see [com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy.ReplaceBadSymbols]).
+   * Set by the file managers, inherited by clones.
+   * */
+  internal val replacesInvalidFileNameChars: Boolean
+) : AbstractFile(
+  root,
+  if (replacesInvalidFileNameChars) SAFHelper.replaceInvalidFatFileNameChars(segments) else segments
+) {
+
+  constructor(
+    appContext: Context,
+    root: Root<CachingDocumentFile>,
+    segments: List<Segment> = listOf()
+  ) : this(appContext, root, segments, replacesInvalidFileNameChars = false)
+
+  /** [name] the way it ends up as a document name in this file's provider */
+  internal fun providerName(name: String): String {
+    return if (replacesInvalidFileNameChars) SAFHelper.replaceInvalidFatFileNameChars(name) else name
+  }
+
+  /** [providerName] for every segment */
+  internal fun providerSegments(segments: List<Segment>): List<Segment> {
+    return if (replacesInvalidFileNameChars) SAFHelper.replaceInvalidFatFileNameChars(segments) else segments
+  }
 
   @Suppress("UNCHECKED_CAST")
   override fun getFullPath(): String {
@@ -75,7 +100,8 @@ class ExternalFile(
   override fun cloneInternal(newSegments: List<Segment>): ExternalFile = ExternalFile(
     appContext,
     (root as Root<CachingDocumentFile>).clone(),
-    segments.toMutableList().apply { addAll(newSegments) }
+    segments.toMutableList().apply { addAll(newSegments) },
+    replacesInvalidFileNameChars
   )
 
   override fun getFileManagerId(): FileManagerId = FILE_MANAGER_ID

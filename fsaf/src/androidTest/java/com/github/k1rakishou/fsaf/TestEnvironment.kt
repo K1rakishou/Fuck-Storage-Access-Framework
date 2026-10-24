@@ -63,9 +63,12 @@ enum class Backend(val isSaf: Boolean) {
 /**
  * Sets up an empty base directory for a [Backend] and a fresh [FileManager].
  * */
-class TestEnvironment(val backend: Backend) {
+class TestEnvironment(
+  val backend: Backend,
+  strategy: BadPathSymbolResolutionStrategy = BadPathSymbolResolutionStrategy.ReplaceBadSymbols
+) {
   val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
-  val fileManager = newFileManager()
+  val fileManager = newFileManager(strategy)
 
   /** Backing directory on disk, for asserting what actually happened. */
   val rootDir: File
@@ -163,9 +166,12 @@ class TestEnvironment(val backend: Backend) {
   companion object {
     const val BASE_DIR_NAME = "base"
 
-    fun newFileManager(): FileManager {
+    fun newFileManager(
+      strategy: BadPathSymbolResolutionStrategy = BadPathSymbolResolutionStrategy.ReplaceBadSymbols
+    ): FileManager {
       return FileManager(
         InstrumentationRegistry.getInstrumentation().targetContext,
+        badPathSymbolResolutionStrategy = strategy,
         pathBasedDocumentIdAuthorities = PATH_BASED_AUTHORITIES,
         fatFileNameAuthorities = FAT_FILE_NAME_AUTHORITIES
       )

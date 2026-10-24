@@ -39,7 +39,7 @@ class SnapshotAndCopyTest(private val backend: Backend) {
   }
 
   @Test
-  fun B24_snapshot_ofUnflattenedSubDirectory_snapshotsThatDirectory() {
+  fun snapshot_ofUnflattenedSubDirectory_snapshotsThatDirectory() {
     if (!backend.isSaf) {
       return
     }
@@ -127,7 +127,7 @@ class SnapshotAndCopyTest(private val backend: Backend) {
   }
 
   @Test
-  fun B5_snapshot_deleteContent_returnsTrueAndDeletesEverything() {
+  fun snapshot_deleteContent_returnsTrueAndDeletesEverything() {
     env.createOnDisk("a/b/file1.txt")
     env.createOnDisk("a/file2.txt")
     env.createOnDisk("file3.txt")
@@ -139,14 +139,14 @@ class SnapshotAndCopyTest(private val backend: Backend) {
   }
 
   @Test
-  fun B6_snapshot_deleteMissingFile_returnsTrue() {
+  fun snapshot_deleteMissingFile_returnsTrue() {
     val snapshot = fm.createSnapshotOrError(env.baseDir, includeSubDirs = true).getOrThrow()
 
     snapshot.deleteOrError(env.baseDir.clone(FileSegment("missing.txt"))).getOrThrow()
   }
 
   @Test
-  fun B12_snapshot_getOutputStream_withoutWritePermission_returnsNull() {
+  fun snapshot_getOutputStream_withoutWritePermission_returnsNull() {
     if (!backend.isSaf) {
       return
     }
@@ -219,7 +219,7 @@ class SnapshotAndCopyTest(private val backend: Backend) {
   }
 
   @Test
-  fun B17_copyDirectoryWithContent_progressReachesTotal() {
+  fun copyDirectoryWithContent_progressReachesTotal() {
     env.createOnDisk("src/file0.txt", "0")
     env.createOnDisk("src/d1/file1.txt", "1")
     val source = env.baseDir.clone(segments("src"))

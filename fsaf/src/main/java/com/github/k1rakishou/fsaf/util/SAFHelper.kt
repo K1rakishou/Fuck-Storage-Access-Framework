@@ -9,6 +9,8 @@ import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.document_file.SnapshotDocumentFile
+import com.github.k1rakishou.fsaf.file.DirectorySegment
+import com.github.k1rakishou.fsaf.file.FileSegment
 import com.github.k1rakishou.fsaf.file.Segment
 import com.github.k1rakishou.fsaf.manager.base_directory.BaseDirectory
 
@@ -34,9 +36,41 @@ internal object SAFHelper {
    * FileUtils.isValidFatFilenameChar()).
    * */
   internal fun invalidFatFileNameChars(name: String): List<Char> {
-    return name.filter { ch -> ch.code < 0x20 || ch.code == 0x7F || ch in INVALID_FAT_CHARS }
+    return name.filter { ch -> isInvalidFatFileNameChar(ch) }
       .toList()
       .distinct()
+  }
+
+  private fun isInvalidFatFileNameChar(ch: Char): Boolean {
+    return ch.code < 0x20 || ch.code == 0x7F || ch in INVALID_FAT_CHARS
+  }
+
+  /**
+   * [name] with every character FAT doesn't allow replaced with '_', the same way
+   * ExternalStorageProvider does it (Android's FileUtils.buildValidFatFilename()).
+   * */
+  internal fun replaceInvalidFatFileNameChars(name: String): String {
+    if (name.none { ch -> isInvalidFatFileNameChar(ch) }) {
+      return name
+    }
+
+    return buildString(name.length) {
+      for (ch in name) {
+        append(if (isInvalidFatFileNameChar(ch)) '_' else ch)
+      }
+    }
+  }
+
+  /** [replaceInvalidFatFileNameChars] for every segment, keeping the segment types */
+  internal fun replaceInvalidFatFileNameChars(segments: List<Segment>): List<Segment> {
+    return segments.map { segment ->
+      val name = replaceInvalidFatFileNameChars(segment.name)
+      when {
+        name == segment.name -> segment
+        segment.isFileName -> FileSegment(name)
+        else -> DirectorySegment(name)
+      }
+    }
   }
 
   private const val INVALID_FAT_CHARS = "\"*/:<>?\\|"

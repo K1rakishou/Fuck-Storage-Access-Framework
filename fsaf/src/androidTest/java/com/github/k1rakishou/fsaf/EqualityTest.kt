@@ -12,7 +12,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
 /**
- * B21: equals()/hashCode() of SAF files compare the document (authority + document id), without
+ * equals()/hashCode() of SAF files compare the document (authority + document id), without
  * asking the provider. areTheSame() also resolves segments when the ids alone can't tell.
  * */
 @RunWith(Parameterized::class)

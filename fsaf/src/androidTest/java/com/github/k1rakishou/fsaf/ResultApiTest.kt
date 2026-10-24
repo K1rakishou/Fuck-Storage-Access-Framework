@@ -16,7 +16,7 @@ import org.junit.runners.Parameterized
 import kotlin.reflect.KClass
 
 /**
- * The `...OrError()` API (A1): every failure is an [FsafException] that says why.
+ * The `...OrError()` API: every failure is an [FsafException] that says why.
  * */
 @RunWith(Parameterized::class)
 class ResultApiTest(private val backend: Backend) {

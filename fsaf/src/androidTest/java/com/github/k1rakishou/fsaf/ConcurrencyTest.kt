@@ -17,8 +17,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Hammers FileManagers from many threads (there's no global lock anymore, see T1-T5 in
- * FINDINGS.md).
+ * Hammers FileManagers from many threads (there's no global lock, calls from different threads
+ * run in parallel).
  * */
 @RunWith(Parameterized::class)
 class ConcurrencyTest(private val backend: Backend) {
@@ -26,7 +26,7 @@ class ConcurrencyTest(private val backend: Backend) {
   private val fm = env.fileManager
 
   @Test
-  fun T3_T4_concurrentCreateOfSamePath_createsExactlyOneOfEach() {
+  fun concurrentCreateOfSamePath_createsExactlyOneOfEach() {
     repeat(ROUNDS) { round ->
       runConcurrently(THREADS) {
         fm.createOrError(env.baseDir, segments("round$round/a/b/file.txt")).getOrThrow()
@@ -42,7 +42,7 @@ class ConcurrencyTest(private val backend: Backend) {
   }
 
   @Test
-  fun T3_concurrentCreateOfSamePath_fromSeparateFileManagers_createsExactlyOneOfEach() {
+  fun concurrentCreateOfSamePath_fromSeparateFileManagers_createsExactlyOneOfEach() {
     // Each thread has its own FileManager (like separate components of an app)
     val managers = (0 until THREADS).map { TestEnvironment.newFileManager() }
 
@@ -62,7 +62,7 @@ class ConcurrencyTest(private val backend: Backend) {
   }
 
   @Test
-  fun T7_concurrentCreateOfSamePath_throughDifferentTreesOfSameDir_createsExactlyOneOfEach() {
+  fun concurrentCreateOfSamePath_throughDifferentTreesOfSameDir_createsExactlyOneOfEach() {
     if (!backend.isSaf) {
       return
     }

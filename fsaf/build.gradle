@@ -47,6 +47,7 @@ afterEvaluate {
                 from components.release
                 groupId = project.group
                 artifactId = 'fsaf'
+                version = project.version
             }
         }
     }

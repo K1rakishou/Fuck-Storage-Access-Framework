@@ -14,7 +14,8 @@ import org.junit.runners.Parameterized
 
 /**
  * Names with spaces (leading, trailing, repeated) must work for every operation. FSAF used to
- * replace spaces with '_' because of B9 (see FINDINGS.md); that replacement has been removed.
+ * replace spaces with '_' to work around names not being encoded in uris, which has since been
+ * fixed, so spaces are kept as they are.
  * */
 @RunWith(Parameterized::class)
 class SpacesInNamesTest(private val backend: Backend) {
@@ -122,13 +123,13 @@ class SpacesInNamesTest(private val backend: Backend) {
   @Test
   fun fromUri_ofUnflattenedFullPath() {
     if (backend != Backend.SafPathIds) {
-      // For opaque ids the segment form of the uri can never be a real document uri (B21)
+      // For opaque ids the segment form of the uri can never be a real document uri
       return
     }
 
     env.createOnDisk("${dirSegment.name}/${fileSegment.name}", "content")
 
-    // An unflattened file's full path is built by appending raw names to the root uri (B9)
+    // An unflattened file's full path is built by appending the (encoded) names to the root uri
     val path = unflattened().getFullPath()
     val fromUnflattened = fm.fromUriOrError(Uri.parse(path)).getOrThrow()
     assertEquals("content", env.read(fromUnflattened))

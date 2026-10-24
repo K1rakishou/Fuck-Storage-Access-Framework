@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
+import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.FileManager
 import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.document_file.CachingDocumentFile
@@ -36,6 +37,8 @@ import java.util.ArrayDeque
  * */
 open class ExternalFileManager(
   protected val appContext: Context,
+  protected val badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy =
+    BadPathSymbolResolutionStrategy.ReplaceBadSymbols,
   @Suppress("unused") private val directoryManager: DirectoryManager,
   protected val pathBasedDocumentIdAuthorities: Set<String> =
     FileManager.DEFAULT_PATH_BASED_DOCUMENT_ID_AUTHORITIES,
@@ -54,7 +57,7 @@ open class ExternalFileManager(
   override fun createOrError(baseDir: AbstractFile, segments: List<Segment>): Result<ExternalFile> {
     val root = baseDir.getFileRoot<CachingDocumentFile>()
     @Suppress("NAME_SHADOWING")
-    val segments = baseDir.getFileSegments() + segments
+    val segments = providerSegments(root.holder, baseDir.getFileSegments() + segments)
 
     if (segments.isEmpty()) {
       // Nothing to create, the root itself can only be used if it exists
@@ -127,7 +130,7 @@ open class ExternalFileManager(
       Root.DirRoot(current)
     }
 
-    return Result.success(ExternalFile(appContext, newRoot))
+    return Result.success(newExternalFile(newRoot))
   }
 
   /**
@@ -137,10 +140,12 @@ open class ExternalFileManager(
    * */
   internal fun createNewOrError(parentDir: AbstractFile, segment: Segment): Result<ExternalFile> {
     check(parentDir.getFileSegments().isEmpty()) { "createNew() parentDir must not have segments" }
+    val parent = parentDir.getFileRoot<CachingDocumentFile>().holder
+    @Suppress("NAME_SHADOWING")
+    val segment = providerSegments(parent, listOf(segment)).single()
+
     invalidFileName(parentDir, listOf(segment.name))
       ?.let { error -> return Result.failure(error) }
-
-    val parent = parentDir.getFileRoot<CachingDocumentFile>().holder
     val newUri = createDocumentOrError(parent, segment)
       .getOrElse { error -> return Result.failure(error) }
 
@@ -153,7 +158,7 @@ open class ExternalFileManager(
       Root.DirRoot(CachingDocumentFile(appContext, documentFile))
     }
 
-    return Result.success(ExternalFile(appContext, newRoot))
+    return Result.success(newExternalFile(newRoot))
   }
 
   override fun exists(file: AbstractFile): Boolean = resolve(file) != null
@@ -229,7 +234,7 @@ open class ExternalFileManager(
   override fun getNameOrError(file: AbstractFile): Result<String> {
     val segments = file.getFileSegments()
     if (segments.isNotEmpty() && segments.last().isFileName) {
-      return Result.success(segments.last().name)
+      return Result.success(providerName(file, segments.last().name))
     }
 
     if (segments.isEmpty()) {
@@ -526,9 +531,15 @@ open class ExternalFileManager(
 
   /**
    * [FsafException.InvalidFileName] if [dir]'s provider would change any of [names] when creating
-   * them (see [fatFileNameAuthorities]), null if they're fine.
+   * them (see [fatFileNameAuthorities]) and the strategy is
+   * [BadPathSymbolResolutionStrategy.ThrowAnException], null if they're fine.
    * */
   internal fun invalidFileName(dir: AbstractFile, names: Collection<String>): FsafException.InvalidFileName? {
+    if (badPathSymbolResolutionStrategy != BadPathSymbolResolutionStrategy.ThrowAnException) {
+      // Either replaced already (ReplaceBadSymbols) or left to the provider (Ignore)
+      return null
+    }
+
     val authority = dir.getFileRoot<CachingDocumentFile>().holder.uri().authority
     if (authority !in fatFileNameAuthorities) {
       return null
@@ -610,7 +621,12 @@ open class ExternalFileManager(
       return SAFHelper.queryDocumentOrError(appContext, parent.uri())
     }
 
-    return SAFHelper.findDeepFileOrError(appContext, parent.uri(), segments, pathBasedDocumentIdAuthorities)
+    return SAFHelper.findDeepFileOrError(
+      appContext,
+      parent.uri(),
+      providerSegments(parent, segments),
+      pathBasedDocumentIdAuthorities
+    )
   }
 
   private fun findChildOrError(parent: CachingDocumentFile, name: String): Result<SnapshotDocumentFile?> {
@@ -628,10 +644,47 @@ open class ExternalFileManager(
       Root.DirRoot(documentFile)
     }
 
+    return newExternalFile(innerRoot)
+  }
+
+  /**
+   * Every [ExternalFile] the managers return is created here, so that its clones handle names the
+   * same way this manager does (see [BadPathSymbolResolutionStrategy.ReplaceBadSymbols]).
+   * */
+  internal fun newExternalFile(root: Root<CachingDocumentFile>, segments: List<Segment> = emptyList()): ExternalFile {
     return ExternalFile(
       appContext,
-      innerRoot
+      root,
+      segments,
+      replacesInvalidFileNameChars = replacesInvalidFileNameChars(root.holder.uri().authority)
     )
+  }
+
+  private fun replacesInvalidFileNameChars(authority: String?): Boolean {
+    return badPathSymbolResolutionStrategy == BadPathSymbolResolutionStrategy.ReplaceBadSymbols &&
+      authority in fatFileNameAuthorities
+  }
+
+  /**
+   * [segments] the way they end up as document names inside [dir] (see
+   * [BadPathSymbolResolutionStrategy.ReplaceBadSymbols]). Files created by this manager already
+   * have such names, this also covers names passed in directly (e.g. `create(dir, segments)`).
+   * */
+  protected fun providerSegments(dir: CachingDocumentFile, segments: List<Segment>): List<Segment> {
+    if (!replacesInvalidFileNameChars(dir.uri().authority)) {
+      return segments
+    }
+
+    return SAFHelper.replaceInvalidFatFileNameChars(segments)
+  }
+
+  /** [providerSegments] for a single name inside [dir] */
+  internal fun providerName(dir: AbstractFile, name: String): String {
+    if (!replacesInvalidFileNameChars(dir.getFileRoot<CachingDocumentFile>().holder.uri().authority)) {
+      return name
+    }
+
+    return SAFHelper.replaceInvalidFatFileNameChars(name)
   }
 
   companion object {

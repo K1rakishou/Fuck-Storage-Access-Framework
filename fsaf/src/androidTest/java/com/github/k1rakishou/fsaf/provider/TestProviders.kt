@@ -19,7 +19,7 @@ class PathIdDocumentsProvider : FileBackedDocumentsProvider() {
 
   /**
    * Like ExternalStorageProvider (FileUtils.buildValidFatFilename()): characters that are invalid
-   * on FAT are replaced with '_' (B27, verified on a real device)
+   * on FAT are replaced with '_' (see RealProviderFileNamesTest)
    * */
   override fun nameForCreate(displayName: String): String {
     return displayName.map { ch ->

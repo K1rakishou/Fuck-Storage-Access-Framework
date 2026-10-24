@@ -2,6 +2,7 @@ package com.github.k1rakishou.fsaf.manager
 
 import android.content.Context
 import android.provider.DocumentsContract
+import com.github.k1rakishou.fsaf.BadPathSymbolResolutionStrategy
 import com.github.k1rakishou.fsaf.FsafException
 import com.github.k1rakishou.fsaf.FastFileSearchTree
 import com.github.k1rakishou.fsaf.FastFileSearchTreeNode
@@ -42,10 +43,12 @@ class SnapshotFileManager internal constructor(
   directoryManager: DirectoryManager,
   private val snapshotRoot: CachingDocumentFile,
   includeSubDirs: Boolean,
+  badPathSymbolResolutionStrategy: BadPathSymbolResolutionStrategy,
   pathBasedDocumentIdAuthorities: Set<String>,
   fatFileNameAuthorities: Set<String>
 ) : ExternalFileManager(
   appContext,
+  badPathSymbolResolutionStrategy,
   directoryManager,
   pathBasedDocumentIdAuthorities,
   fatFileNameAuthorities
@@ -95,7 +98,7 @@ class SnapshotFileManager internal constructor(
       ?: return Result.success(createdFile)
 
     @Suppress("NAME_SHADOWING")
-    val segments = baseDir.getFileSegments() + segments
+    val segments = providerSegments(baseDir.getFileRoot<CachingDocumentFile>().holder, baseDir.getFileSegments() + segments)
     if (segments.isEmpty()) {
       return Result.success(createdFile)
     }
@@ -223,7 +226,9 @@ class SnapshotFileManager internal constructor(
     val key = keyOf(dir)
       ?: return Result.success(null)
 
-    return Result.success(fastFileSearchTree.findSegment(key + fileName)?.let { cachedFile -> toExternalFile(cachedFile) })
+    return Result.success(
+      fastFileSearchTree.findSegment(key + providerName(dir, fileName))?.let { cachedFile -> toExternalFile(cachedFile) }
+    )
   }
 
   @Synchronized
@@ -276,7 +281,8 @@ class SnapshotFileManager internal constructor(
     val rootKey = keyOfRoot(file)
       ?: return null
 
-    return rootKey + file.getFileSegments().map { segment -> segment.name }
+    val segments = providerSegments(file.getFileRoot<CachingDocumentFile>().holder, file.getFileSegments())
+    return rootKey + segments.map { segment -> segment.name }
   }
 
   private fun keyOfRoot(file: AbstractFile): List<String>? {
@@ -344,11 +350,7 @@ class SnapshotFileManager internal constructor(
 
   /** A copy of this file without its segments, with [segments] instead */
   private fun AbstractFile.cloneWithRootOnly(segments: List<Segment>): AbstractFile {
-    return ExternalFile(
-      appContext,
-      getFileRoot<CachingDocumentFile>(),
-      segments
-    )
+    return newExternalFile(getFileRoot(), segments)
   }
 
   private fun toExternalFile(cachedFile: CachingDocumentFile): ExternalFile {
@@ -358,9 +360,6 @@ class SnapshotFileManager internal constructor(
       Root.DirRoot(cachedFile)
     }
 
-    return ExternalFile(
-      appContext,
-      innerRoot
-    )
+    return newExternalFile(innerRoot)
   }
 }
